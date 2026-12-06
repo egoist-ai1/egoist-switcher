@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetMessageW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage,
     RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetTimer, SetWindowLongPtrW,
     TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, HICON, ICON_BIG, ICON_SMALL, MSG, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_RBUTTONUP, WM_SETICON, WM_TIMER,
-    WNDCLASSEXW,
+    WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_RBUTTONUP, WM_SETICON, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSEXW,
 };
 
 const WM_STATE_REFRESH: u32 = WM_APP + 1;
@@ -185,7 +185,8 @@ impl AppState {
             .map(EngineService::status)
             .unwrap_or_default();
         let active = self.config.enabled && status.hook_active;
-        self.tray.sync(&self.d2d, active);
+        let light_taskbar = switcher_win::context::is_light_taskbar();
+        self.tray.sync(&self.d2d, active, light_taskbar);
         if let Some(ref flyout) = self.flyout {
             flyout.update_data(&self.config, &status, autostart::is_enabled());
         }
@@ -496,6 +497,10 @@ unsafe extern "system" fn host_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                 }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            cell.borrow_mut().sync_ui();
             LRESULT(0)
         }
         WM_TIMER => {

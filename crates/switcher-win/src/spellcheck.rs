@@ -127,6 +127,26 @@ mod tests {
         assert!(!oracle.is_valid_ru("руддщ"));
         if oracle.has_system_ru() {
             assert!(oracle.is_valid_ru("синхронизировавшийся"));
+            let empty = std::collections::BTreeSet::new();
+            let d_hyphen = switcher_core::DecisionEngine::decide(
+                "rfr-nj",
+                switcher_core::AutoMode::SmartBidirectional,
+                &empty,
+                &empty,
+                &oracle,
+            )
+            .unwrap();
+            assert_eq!(d_hyphen.replacement, "как-то");
+
+            let d_slash = switcher_core::DecisionEngine::decide(
+                "ghbdtn/",
+                switcher_core::AutoMode::SmartBidirectional,
+                &empty,
+                &empty,
+                &oracle,
+            )
+            .unwrap();
+            assert_eq!(d_slash.replacement, "привет.");
         }
         drop(oracle);
         if co_ok {

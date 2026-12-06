@@ -27,11 +27,31 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const DOUBLE_SHIFT_MAX_MS: u64 = 380;
 const VERDICT_WAIT_MS: u64 = 75;
-const IDLE_AUTO_MS: u64 = 550;
+const IDLE_AUTO_MS: u64 = 450;
 
 const CLAIM_PENDING: u8 = 0;
 const CLAIM_INTERCEPTED: u8 = 1;
 const CLAIM_PASSED_TO_WINDOW: u8 = 2;
+
+const HOTKEY_BOTH: u8 = 0;
+const HOTKEY_PAUSE: u8 = 1;
+const HOTKEY_DOUBLE_SHIFT: u8 = 2;
+
+fn encode_hotkey_mode(mode: HotkeyMode) -> u8 {
+    match mode {
+        HotkeyMode::Both => HOTKEY_BOTH,
+        HotkeyMode::Pause => HOTKEY_PAUSE,
+        HotkeyMode::DoubleShift => HOTKEY_DOUBLE_SHIFT,
+    }
+}
+
+fn decode_hotkey_mode(raw: u8) -> HotkeyMode {
+    match raw {
+        HOTKEY_PAUSE => HotkeyMode::Pause,
+        HOTKEY_DOUBLE_SHIFT => HotkeyMode::DoubleShift,
+        _ => HotkeyMode::Both,
+    }
+}
 
 /// Живой статус движка для отображения в меню и тултипе.
 #[derive(Debug, Clone, Default)]
@@ -45,6 +65,7 @@ pub struct HookStatus {
 
 #[derive(Debug)]
 enum WorkerCmd {
+    UpdateConfig(Arc<SwitcherConfig>),
     ResetWord,
     Key {
         vk: u32,
@@ -52,6 +73,7 @@ enum WorkerCmd {
         shift_down: bool,
         caps_on: bool,
     },
+    BackspacePop,
     Backspace {
         reply: mpsc::SyncSender<bool>,
         claim: Arc<AtomicU8>,
@@ -66,7 +88,9 @@ enum WorkerCmd {
 }
 
 struct HookShared {
-    config: Mutex<SwitcherConfig>,
+    enabled: AtomicBool,
+    hotkey_mode: AtomicU8,
+    auto_undo_armed: AtomicBool,
     status: Mutex<HookStatus>,
     cmd_tx: mpsc::Sender<WorkerCmd>,
     hotkey_down_seen: AtomicBool,
@@ -96,8 +120,12 @@ impl EngineService {
         on_state_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<WorkerCmd>();
+        let init_enabled = initial_config.enabled;
+        let init_hotkey = encode_hotkey_mode(initial_config.hotkey_mode);
         let shared = Arc::new(HookShared {
-            config: Mutex::new(initial_config),
+            enabled: AtomicBool::new(init_enabled),
+            hotkey_mode: AtomicU8::new(init_hotkey),
+            auto_undo_armed: AtomicBool::new(false),
             status: Mutex::new(HookStatus::default()),
             cmd_tx: tx,
             hotkey_down_seen: AtomicBool::new(false),
@@ -114,7 +142,8 @@ impl EngineService {
         }
 
         let shared_worker = Arc::clone(&shared);
-        let worker = thread::spawn(move || run_worker(shared_worker, rx));
+        let worker_cfg = Arc::new(initial_config);
+        let worker = thread::spawn(move || run_worker(shared_worker, worker_cfg, rx));
 
         let kb_hook =
             unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) }.ok();
@@ -157,9 +186,11 @@ impl EngineService {
     }
 
     pub fn update_config(&self, next: SwitcherConfig) {
-        if let Ok(mut cfg) = self.shared.config.lock() {
-            *cfg = next;
-        }
+        self.shared.enabled.store(next.enabled, Ordering::Relaxed);
+        self.shared
+            .hotkey_mode
+            .store(encode_hotkey_mode(next.hotkey_mode), Ordering::Relaxed);
+        let _ = self.shared.cmd_tx.send(WorkerCmd::UpdateConfig(Arc::new(next)));
         (self.shared.on_state_change)();
     }
 
@@ -260,11 +291,8 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) ->
     let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
     let vk = kb.vkCode as u16;
 
-    let (enabled, hotkey_mode) = shared
-        .config
-        .try_lock()
-        .map(|c| (c.enabled, c.hotkey_mode))
-        .unwrap_or((true, HotkeyMode::Both));
+    let enabled = shared.enabled.load(Ordering::Relaxed);
+    let hotkey_mode = decode_hotkey_mode(shared.hotkey_mode.load(Ordering::Relaxed));
 
     if !enabled {
         return CallNextHookEx(None, code, wp, lp);
@@ -324,6 +352,10 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) ->
     }
 
     if vk == VK_BACK.0 {
+        if !shared.auto_undo_armed.load(Ordering::Relaxed) {
+            let _ = shared.cmd_tx.send(WorkerCmd::BackspacePop);
+            return CallNextHookEx(None, code, wp, lp);
+        }
         let (rtx, rrx) = mpsc::sync_channel(1);
         let claim = Arc::new(AtomicU8::new(CLAIM_PENDING));
         if shared
@@ -432,7 +464,11 @@ fn has_held_modifier_or_mouse_button() -> bool {
     }
 }
 
-fn run_worker(shared: Arc<HookShared>, rx: mpsc::Receiver<WorkerCmd>) {
+fn run_worker(
+    shared: Arc<HookShared>,
+    mut cfg: Arc<SwitcherConfig>,
+    rx: mpsc::Receiver<WorkerCmd>,
+) {
     let co_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let oracle = WindowsSpellOracle::new();
     oracle.warmup();
@@ -450,12 +486,14 @@ fn run_worker(shared: Arc<HookShared>, rx: mpsc::Receiver<WorkerCmd>) {
     let mut tracker = TypingTracker::new();
 
     loop {
+        shared
+            .auto_undo_armed
+            .store(tracker.has_pending_auto_undo(), Ordering::Relaxed);
         let next_cmd = if tracker.can_check_idle() {
             match rx.recv_timeout(Duration::from_millis(IDLE_AUTO_MS)) {
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let now_ms = shared.started_at.elapsed().as_millis() as u64;
-                    let cfg = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
                     let allowed = cfg.enabled
                         && !has_held_modifier_or_mouse_button()
                         && query_foreground()
@@ -497,9 +535,11 @@ fn run_worker(shared: Arc<HookShared>, rx: mpsc::Receiver<WorkerCmd>) {
 
         let Some(cmd) = next_cmd else { continue };
         let now_ms = shared.started_at.elapsed().as_millis() as u64;
-        let cfg = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
         match cmd {
             WorkerCmd::Stop => break,
+            WorkerCmd::UpdateConfig(next) => {
+                cfg = next;
+            }
             WorkerCmd::ResetWord => {
                 let _ = tracker.handle(InputEvent::ResetWord, &cfg, &oracle, now_ms);
             }
@@ -513,6 +553,9 @@ fn run_worker(shared: Arc<HookShared>, rx: mpsc::Receiver<WorkerCmd>) {
                 if let Some(ch) = translate_key_in_worker(vk, scan, shift_down, caps_on, hkl) {
                     let _ = tracker.handle(InputEvent::Char(ch), &cfg, &oracle, now_ms);
                 }
+            }
+            WorkerCmd::BackspacePop => {
+                let _ = tracker.handle(InputEvent::BackspacePop, &cfg, &oracle, now_ms);
             }
             WorkerCmd::Backspace { reply, claim } => {
                 let outcome = tracker.handle(InputEvent::Backspace, &cfg, &oracle, now_ms);

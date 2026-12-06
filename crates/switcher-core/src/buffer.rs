@@ -25,6 +25,7 @@ pub enum InputEvent {
     ResetWord,
     Char(char),
     Backspace,
+    BackspacePop,
     Delimiter(char),
     IdleTick,
     ManualHotkey,
@@ -73,6 +74,11 @@ impl TypingTracker {
         !self.idle_checked && self.current_word.chars().count() >= 3
     }
 
+    /// Возвращает `true`, если активно окно быстрого отката по `Backspace` после автозамены.
+    pub fn has_pending_auto_undo(&self) -> bool {
+        self.pending_undo.as_ref().is_some_and(|u| u.was_auto)
+    }
+
     /// Единая точка обработки событий ввода, разделителей, отката и ручной клавиши.
     pub fn handle(
         &mut self,
@@ -100,6 +106,11 @@ impl TypingTracker {
                 KeyOutcome::Nothing
             }
             InputEvent::Backspace => self.on_backspace(config.backspace_undo, now_ms),
+            InputEvent::BackspacePop => {
+                self.pending_undo = None;
+                self.current_word.pop();
+                KeyOutcome::Nothing
+            }
             InputEvent::Delimiter(ch) => self.on_delimiter(ch, config, oracle, now_ms),
             InputEvent::IdleTick => self.on_idle_tick(config, oracle, now_ms),
             InputEvent::ManualHotkey => self.on_manual_hotkey(now_ms),

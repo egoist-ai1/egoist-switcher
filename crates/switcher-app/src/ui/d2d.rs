@@ -21,11 +21,11 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_GDI_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_GDI_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -47,7 +47,6 @@ pub enum Weight {
     Regular,
     Medium,
     SemiBold,
-    Bold,
 }
 
 impl Weight {
@@ -56,7 +55,6 @@ impl Weight {
             Self::Regular => DWRITE_FONT_WEIGHT_REGULAR,
             Self::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
             Self::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            Self::Bold => DWRITE_FONT_WEIGHT_BOLD,
         }
     }
 }
@@ -196,8 +194,6 @@ impl D2DContext {
 }
 
 pub struct Surface {
-    pub width: i32,
-    pub height: i32,
     pub hdc: HDC,
     bitmap: HBITMAP,
     old_obj: HGDIOBJ,
@@ -260,8 +256,6 @@ impl Surface {
             rt.SetTextAntialiasMode(text_aa);
         }
         Ok(Self {
-            width: w,
-            height: h,
             hdc,
             bitmap,
             old_obj,
@@ -361,27 +355,66 @@ impl Surface {
         }
     }
 
-    /// Рисует фирменные тонкие кресты приводки Egoist Grid в четырёх углах окна.
-    pub fn draw_corner_reg_marks(&self, margin_px: f32, arm_px: f32, color: D2D1_COLOR_F) {
-        let w = self.width as f32;
-        let h = self.height as f32;
-        for (cx, cy) in [
-            (margin_px, margin_px),
-            (w - margin_px, margin_px),
-            (margin_px, h - margin_px),
-            (w - margin_px, h - margin_px),
-        ] {
+    /// Рисует чистую монохромную векторную иконку встречных стрелок раскладки (`⇄`) в границах `rect`.
+    /// При `paused = true` добавляет тонкое диагональное перечёркивание в том же векторном стиле.
+    pub fn draw_switch_icon(
+        &self,
+        rect: D2D_RECT_F,
+        color: D2D1_COLOR_F,
+        stroke_w: f32,
+        paused: bool,
+    ) {
+        let w = (rect.right - rect.left).max(1.0);
+        let h = (rect.bottom - rect.top).max(1.0);
+        let lx = |u: f32| rect.left + w * u;
+        let ly = |v: f32| rect.top + h * v;
+
+        // Верхняя стрелка вправо
+        self.draw_line(
+            Vector2 { X: lx(0.14), Y: ly(0.32) },
+            Vector2 { X: lx(0.84), Y: ly(0.32) },
+            color,
+            stroke_w,
+        );
+        self.draw_line(
+            Vector2 { X: lx(0.64), Y: ly(0.14) },
+            Vector2 { X: lx(0.86), Y: ly(0.32) },
+            color,
+            stroke_w,
+        );
+        self.draw_line(
+            Vector2 { X: lx(0.64), Y: ly(0.50) },
+            Vector2 { X: lx(0.86), Y: ly(0.32) },
+            color,
+            stroke_w,
+        );
+
+        // Нижняя стрелка влево
+        self.draw_line(
+            Vector2 { X: lx(0.16), Y: ly(0.68) },
+            Vector2 { X: lx(0.86), Y: ly(0.68) },
+            color,
+            stroke_w,
+        );
+        self.draw_line(
+            Vector2 { X: lx(0.36), Y: ly(0.50) },
+            Vector2 { X: lx(0.14), Y: ly(0.68) },
+            color,
+            stroke_w,
+        );
+        self.draw_line(
+            Vector2 { X: lx(0.36), Y: ly(0.86) },
+            Vector2 { X: lx(0.14), Y: ly(0.68) },
+            color,
+            stroke_w,
+        );
+
+        if paused {
             self.draw_line(
-                Vector2 { X: cx - arm_px, Y: cy },
-                Vector2 { X: cx + arm_px, Y: cy },
+                Vector2 { X: lx(0.18), Y: ly(0.88) },
+                Vector2 { X: lx(0.82), Y: ly(0.12) },
                 color,
-                1.0,
-            );
-            self.draw_line(
-                Vector2 { X: cx, Y: cy - arm_px },
-                Vector2 { X: cx, Y: cy + arm_px },
-                color,
-                1.0,
+                stroke_w,
             );
         }
     }

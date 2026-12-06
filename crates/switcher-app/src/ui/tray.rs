@@ -1,7 +1,8 @@
-//! Иконки трея и окна Egoist Switcher (графит + лайм) и обёртка `Shell_NotifyIconW` с `NIN_POPUPOPEN`.
+//! Чистая монохромная векторная иконка трея (в стиле системного трея Windows 11 и Egoist Battery)
+//! и обёртка `Shell_NotifyIconW` с `NIN_POPUPOPEN`.
 
-use crate::ui::d2d::{D2DContext, Surface, TextAlign, Weight};
-use crate::ui::theme::{rgb, rgba, ICON_BADGE_BG, LIME, TEXT_MUTED, TEXT_PRIMARY};
+use crate::ui::d2d::{D2DContext, Surface};
+use crate::ui::theme::{rgb, rgba, taskbar_fg, taskbar_muted, LIME};
 use switcher_core::RectI;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -11,48 +12,30 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
-use windows_numerics::Vector2;
 
 const TRAY_UID: u32 = 1;
 
-/// Рисует иконку трея 32×32: графитовая капсула со встречными стрелками/паузой и лаймовой рамкой активности.
-pub fn build_tray_icon(d2d: &D2DContext, active: bool) -> Option<HICON> {
+/// Рисует чистую векторную 32×32 иконку трея без рамки и подложки (монохромный контур как в Win11 и Egoist Battery).
+pub fn build_tray_icon(d2d: &D2DContext, active: bool, light_taskbar: bool) -> Option<HICON> {
     let surf = Surface::new_transparent(d2d, 32, 32).ok()?;
     surf.begin(rgba(0, 0, 0, 0.0));
 
-    let border_col = if active { LIME } else { TEXT_MUTED };
-    let outer = D2D_RECT_F {
-        left: 2.0,
-        top: 2.0,
-        right: 30.0,
-        bottom: 30.0,
-    };
-    surf.fill_rounded_rect(outer, 8.0, ICON_BADGE_BG);
-    surf.stroke_rounded_rect(outer, 8.0, border_col, 2.0);
-
-    if active {
-        // Встречные стрелки ⇄ для чёткости на 32x32
-        let fg = TEXT_PRIMARY;
-        surf.draw_line(Vector2 { X: 8.5, Y: 12.0 }, Vector2 { X: 23.0, Y: 12.0 }, fg, 2.0);
-        surf.draw_line(Vector2 { X: 19.5, Y: 8.5 }, Vector2 { X: 23.5, Y: 12.0 }, fg, 2.0);
-        surf.draw_line(Vector2 { X: 19.5, Y: 15.5 }, Vector2 { X: 23.5, Y: 12.0 }, fg, 2.0);
-
-        surf.draw_line(Vector2 { X: 9.0, Y: 20.0 }, Vector2 { X: 23.5, Y: 20.0 }, LIME, 2.0);
-        surf.draw_line(Vector2 { X: 12.5, Y: 16.5 }, Vector2 { X: 8.5, Y: 20.0 }, LIME, 2.0);
-        surf.draw_line(Vector2 { X: 12.5, Y: 23.5 }, Vector2 { X: 8.5, Y: 20.0 }, LIME, 2.0);
+    let col = if active {
+        taskbar_fg(light_taskbar)
     } else {
-        // Знак паузы ‖
-        surf.fill_rounded_rect(
-            D2D_RECT_F { left: 11.0, top: 9.5, right: 14.5, bottom: 22.5 },
-            1.5,
-            TEXT_MUTED,
-        );
-        surf.fill_rounded_rect(
-            D2D_RECT_F { left: 17.5, top: 9.5, right: 21.0, bottom: 22.5 },
-            1.5,
-            TEXT_MUTED,
-        );
-    }
+        taskbar_muted(light_taskbar)
+    };
+    surf.draw_switch_icon(
+        D2D_RECT_F {
+            left: 5.0,
+            top: 5.0,
+            right: 27.0,
+            bottom: 27.0,
+        },
+        col,
+        2.1,
+        !active,
+    );
 
     surf.end();
     surf.to_icon()
@@ -61,12 +44,25 @@ pub fn build_tray_icon(d2d: &D2DContext, active: bool) -> Option<HICON> {
 pub fn build_app_icon(d2d: &D2DContext) -> Option<HICON> {
     let surf = Surface::new_transparent(d2d, 64, 64).ok()?;
     surf.begin(rgba(0, 0, 0, 0.0));
-    let outer = D2D_RECT_F { left: 4.0, top: 4.0, right: 60.0, bottom: 60.0 };
+    let outer = D2D_RECT_F {
+        left: 4.0,
+        top: 4.0,
+        right: 60.0,
+        bottom: 60.0,
+    };
     surf.fill_rounded_rect(outer, 16.0, rgb(17, 19, 24));
-    surf.stroke_rounded_rect(outer, 16.0, rgba(184, 255, 44, 0.5), 2.5);
-    if let Ok(fmt) = d2d.text_format(d2d.ui_font(), 24.0, Weight::Bold, TextAlign::Center) {
-        surf.draw_text("⇄", &fmt, outer, LIME);
-    }
+    surf.stroke_rounded_rect(outer, 16.0, rgba(184, 255, 44, 0.45), 2.5);
+    surf.draw_switch_icon(
+        D2D_RECT_F {
+            left: 16.0,
+            top: 16.0,
+            right: 48.0,
+            bottom: 48.0,
+        },
+        LIME,
+        3.2,
+        false,
+    );
     surf.end();
     surf.to_icon()
 }
@@ -76,7 +72,7 @@ pub struct TrayController {
     callback_msg: u32,
     added: bool,
     current_icon: Option<HICON>,
-    last_active: Option<bool>,
+    last_visual: Option<(bool, bool)>,
 }
 
 impl TrayController {
@@ -86,20 +82,26 @@ impl TrayController {
             callback_msg,
             added: false,
             current_icon: None,
-            last_active: None,
+            last_visual: None,
         }
     }
 
-    pub fn sync(&mut self, d2d: &D2DContext, active: bool) {
-        if self.added && self.last_active == Some(active) {
+    pub fn sync(&mut self, d2d: &D2DContext, active: bool, light_taskbar: bool) {
+        if self.added && self.last_visual == Some((active, light_taskbar)) {
             return;
         }
-        let new_icon = build_tray_icon(d2d, active);
+        let new_icon = build_tray_icon(d2d, active, light_taskbar);
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
             uID: TRAY_UID,
-            uFlags: NIF_MESSAGE | NIF_TIP | if new_icon.is_some() { NIF_ICON } else { Default::default() },
+            uFlags: NIF_MESSAGE
+                | NIF_TIP
+                | if new_icon.is_some() {
+                    NIF_ICON
+                } else {
+                    Default::default()
+                },
             uCallbackMessage: self.callback_msg,
             hIcon: new_icon.unwrap_or_default(),
             Anonymous: windows::Win32::UI::Shell::NOTIFYICONDATAW_0 {
@@ -120,7 +122,7 @@ impl TrayController {
         };
 
         if ok {
-            self.last_active = Some(active);
+            self.last_visual = Some((active, light_taskbar));
             if let Some(old) = self.current_icon.take() {
                 unsafe {
                     let _ = DestroyIcon(old);

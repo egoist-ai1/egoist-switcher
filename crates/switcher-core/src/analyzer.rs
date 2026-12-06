@@ -1,7 +1,9 @@
 //! Принятие решения об автопереключении и ручной перекодировке слова.
 
 use crate::config::{AutoMode, SwitchDirection};
-use crate::keymap::{convert_text, is_qwerty_ru_letter_punct, is_russian_letter, split_token_edges};
+use crate::keymap::{
+    char_en_to_ru, convert_text, is_qwerty_ru_letter_punct, is_russian_letter, split_token_edges,
+};
 use crate::lexicon::{
     in_builtin_en, in_builtin_ru, is_builtin_en_prefix, looks_plausible_en, looks_plausible_ru,
 };
@@ -53,6 +55,10 @@ impl DecisionEngine {
         if mode == AutoMode::ManualOnly || raw_token.chars().count() < 2 {
             return None;
         }
+        let lower_raw = raw_token.to_lowercase();
+        if ignored_words.contains(&lower_raw) || session_ignored.contains(&lower_raw) {
+            return None;
+        }
         if should_skip_technical_token(raw_token) {
             return None;
         }
@@ -63,7 +69,12 @@ impl DecisionEngine {
         }
 
         // Вариант 2: если слово оканчивается/начинается знаком препинания (`ghbdtn,`, `"ghbdtn"`), отделяем его и перепроверяем основу.
-        evaluate_with_trim(raw_token, true, mode, ignored_words, session_ignored, oracle)
+        if let Some(res) = evaluate_with_trim(raw_token, true, mode, ignored_words, session_ignored, oracle) {
+            return Some(res);
+        }
+
+        // Вариант 3: хвостовая русская пунктуация, набранная на EN-клавишах (`/`, `&`, `^`, `$`), например `ghbdtn/` → `привет.`.
+        evaluate_trailing_ru_punct(raw_token, ignored_words, session_ignored, oracle)
     }
 
     /// Оценивает незавершённый токен при короткой паузе ввода без нажатия пробела (`ghbdtn` → `привет`).
@@ -137,6 +148,7 @@ fn evaluate_with_trim(
     let mut has_ascii_alpha = false;
     let mut has_ru_alpha = false;
     let mut has_qwerty_ru_punct = false;
+    let mut has_inner_hyphen = false;
     let mut upper_ascii_count = 0usize;
     let mut mixed_case_inner = false;
 
@@ -153,6 +165,8 @@ fn evaluate_with_trim(
             has_ru_alpha = true;
         } else if is_qwerty_ru_letter_punct(ch) {
             has_qwerty_ru_punct = true;
+        } else if ch == '-' && !has_inner_hyphen && idx > 0 && idx + 1 < stem.len() {
+            has_inner_hyphen = true;
         } else {
             return None;
         }
@@ -166,7 +180,7 @@ fn evaluate_with_trim(
         return None;
     }
 
-    let ascii_only = has_ascii_alpha && !has_ru_alpha && !has_qwerty_ru_punct;
+    let ascii_only = has_ascii_alpha && !has_ru_alpha && !has_qwerty_ru_punct && !has_inner_hyphen;
     if ascii_only && upper_ascii_count == stem.len() && stem.len() <= 6 {
         // Короткие ALL_CAPS (API, GPU, RAM, CPU, FPS, SSD, USB) оставляем как есть, если нет русских букв-символов.
         return None;
@@ -177,7 +191,7 @@ fn evaluate_with_trim(
 
     if has_ascii_alpha || has_qwerty_ru_punct {
         // Кандидат EN → RU
-        if !has_qwerty_ru_punct && oracle.is_valid_en(&lower_stem) {
+        if !has_qwerty_ru_punct && is_valid_en_or_hyphenated(&lower_stem, oracle) {
             return None;
         }
         let converted = convert_text(stem, SwitchDirection::EnToRu, false);
@@ -185,7 +199,7 @@ fn evaluate_with_trim(
         if !looks_plausible_ru(&lower_ru) {
             return None;
         }
-        if !oracle.is_valid_ru(&lower_ru) {
+        if !is_valid_ru_or_hyphenated(&lower_ru, oracle) {
             // Допускаем эвристический перевод без словаря только после отделения хвостовой пунктуации
             // (напр. редкое слово с внутренним `,`/`.`/`;`/`[` вроде `z,kjrj`), чтобы `ghbdtn,` не стал `приветб`!
             let has_strong_ru_marker =
@@ -223,14 +237,76 @@ fn evaluate_with_trim(
     None
 }
 
+fn is_valid_en_or_hyphenated(lower: &str, oracle: &dyn WordOracle) -> bool {
+    if oracle.is_valid_en(lower) {
+        return true;
+    }
+    if let Some((a, b)) = lower.split_once('-') {
+        return oracle.is_valid_en(a) && oracle.is_valid_en(b);
+    }
+    false
+}
+
+fn is_valid_ru_or_hyphenated(lower: &str, oracle: &dyn WordOracle) -> bool {
+    if oracle.is_valid_ru(lower) {
+        return true;
+    }
+    if let Some((a, b)) = lower.split_once('-') {
+        return oracle.is_valid_ru(a) && oracle.is_valid_ru(b);
+    }
+    false
+}
+
+fn evaluate_trailing_ru_punct(
+    raw_token: &str,
+    ignored_words: &BTreeSet<String>,
+    session_ignored: &BTreeSet<String>,
+    oracle: &dyn WordOracle,
+) -> Option<AutoDecision> {
+    let head = raw_token.trim_end_matches(['/', '&', '^', '$']);
+    if head.is_empty() || head.len() == raw_token.len() {
+        return None;
+    }
+    let tail = &raw_token[head.len()..];
+    let head_dec = evaluate_with_trim(
+        head,
+        false,
+        AutoMode::EnToRuOnly,
+        ignored_words,
+        session_ignored,
+        oracle,
+    )
+    .or_else(|| {
+        evaluate_with_trim(
+            head,
+            true,
+            AutoMode::EnToRuOnly,
+            ignored_words,
+            session_ignored,
+            oracle,
+        )
+    })?;
+    let mapped_tail: String = tail
+        .chars()
+        .map(|ch| char_en_to_ru(ch, true).unwrap_or(ch))
+        .collect();
+    Some(AutoDecision {
+        original: raw_token.to_string(),
+        replacement: format!("{}{}", head_dec.replacement, mapped_tail),
+        direction: SwitchDirection::EnToRu,
+    })
+}
+
 fn should_skip_technical_token(raw: &str) -> bool {
     let lower = raw.to_lowercase();
+    let trimmed_slash = raw.trim_end_matches('/');
     if lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("www.")
         || raw.contains('@')
         || raw.contains('\\')
-        || raw.contains('/')
+        || trimmed_slash.is_empty()
+        || trimmed_slash.contains('/')
         || raw.contains('_')
         || raw.contains('=')
         || raw.contains('#')
@@ -284,6 +360,13 @@ mod tests {
             ("Ghbdtn!", "Привет!"),
             ("gthtghjdthm", "перепроверь"),
             ("z,kjrj", "яблоко"),
+            ("rfr-nj", "как-то"),
+            ("xnj-nj", "что-то"),
+            ("ult-nj", "где-то"),
+            ("ghbdtn/", "привет."),
+            ("ghbdtn///", "привет..."),
+            ("rfr&", "как?"),
+            ("ghbvth^", "пример:"),
         ] {
             let dec = DecisionEngine::decide(
                 input,
@@ -316,6 +399,10 @@ mod tests {
             "net",
             "god",
             "tot",
+            "api-key",
+            "cd/",
+            "src/main",
+            "a&b",
             "GitHub",
             "AirPods",
             "API",

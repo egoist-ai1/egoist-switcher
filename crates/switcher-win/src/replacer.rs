@@ -82,6 +82,8 @@ pub fn replace_typed_word(
         erase_batch.push(key_event(VK_BACK, 0, KEYEVENTF_KEYUP));
     }
     send_batch(&erase_batch);
+    // Переключаем раскладку сразу до ввода: Unicode-пакет не зависит от раскладки, а окно успевает сменить язык к следующей букве.
+    switch_window_layout(ctx, target_lang);
 
     if erase_chars > 0 {
         thread::sleep(Duration::from_millis(10));
@@ -109,7 +111,6 @@ pub fn replace_typed_word(
             send_batch(&type_batch);
         }
     }
-    switch_window_layout(ctx, target_lang);
 }
 
 /// Конвертирует выделенный текст через Ctrl+C / Ctrl+V с бережным сохранением текстового буфера обмена.

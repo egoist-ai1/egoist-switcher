@@ -1,13 +1,15 @@
 //! Определение активного окна, фокуса, текущей раскладки, полноэкранного режима, паролей и имени процесса.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use switcher_core::LayoutLang;
-use windows::core::PWSTR;
+use windows::core::{w, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -139,9 +141,19 @@ pub fn query_foreground() -> Option<ForegroundContext> {
     })
 }
 
+thread_local! {
+    static PROC_NAME_CACHE: RefCell<(u32, String)> = const { RefCell::new((0, String::new())) };
+}
+
 fn query_process_exe_name(pid: u32) -> String {
     if pid == 0 {
         return String::new();
+    }
+    if let Some(cached) = PROC_NAME_CACHE.with(|c| {
+        let g = c.borrow();
+        (g.0 == pid && !g.1.is_empty()).then(|| g.1.clone())
+    }) {
+        return cached;
     }
     let Ok(proc_h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         return String::new();
@@ -157,10 +169,33 @@ fn query_process_exe_name(pid: u32) -> String {
         return String::new();
     }
     let full = String::from_utf16_lossy(&buf[..size as usize]);
-    full.rsplit('\\')
+    let name = full
+        .rsplit('\\')
         .next()
         .unwrap_or("")
-        .to_lowercase()
+        .to_lowercase();
+    PROC_NAME_CACHE.with(|c| {
+        *c.borrow_mut() = (pid, name.clone());
+    });
+    name
+}
+
+/// Возвращает `true`, если в Windows включена светлая системная тема панели задач (`SystemUsesLightTheme = 1`).
+pub fn is_light_taskbar() -> bool {
+    let mut val = 0u32;
+    let mut cb = std::mem::size_of::<u32>() as u32;
+    let err = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut val as *mut u32).cast::<c_void>()),
+            Some(&mut cb),
+        )
+    };
+    err.0 == 0 && val != 0
 }
 
 fn query_window_class(hwnd: HWND) -> String {

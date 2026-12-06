@@ -57,7 +57,7 @@ if (Test-Path -LiteralPath $approvedPath) {
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EgoistSwitcher'
 New-Item -Path $uninstallKey -Force | Out-Null
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayName' -Value 'Egoist Switcher'
-Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.1.0'
+Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.2.0'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'Publisher' -Value 'Egoist AI'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'InstallLocation' -Value $installDir
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayIcon' -Value $installedExe

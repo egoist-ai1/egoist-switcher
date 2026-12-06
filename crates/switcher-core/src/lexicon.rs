@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 const ENGLISH_CORE: &[&str] = &[
-    // Местоимения, предлоги, союзы, вспомогательные слова, частые 2-5 букв и CLI-команды
-    "a", "am", "an", "as", "at", "be", "bun", "by", "cd", "cp", "do", "fd", "gh", "go", "he",
-    "hi", "if", "in", "is", "it", "jq", "ls", "me", "mv", "my", "no", "npm", "npx", "of", "ok",
-    "on", "or", "ox", "pip", "pnpm", "ps", "rg", "rm", "sh", "so", "to", "up", "us", "uv", "vs",
-    "we", "yarn", "yo",
+    // Местоимения, предлоги, союзы, вспомогательные слова, частые 2-5 букв и CLI/IT-аббревиатуры
+    "a", "ai", "am", "an", "as", "at", "be", "bun", "by", "cd", "ci", "cp", "cs", "db", "do",
+    "fd", "gh", "go", "he", "hi", "hr", "id", "if", "in", "io", "is", "it", "jq", "js", "ls",
+    "me", "ml", "mv", "my", "no", "npm", "npx", "of", "ok", "on", "or", "os", "ox", "pip", "pnpm",
+    "pr", "ps", "py", "rg", "rm", "rs", "sh", "so", "to", "ts", "up", "us", "uv", "vs", "we",
+    "yarn", "yo",
     "act", "add", "age", "ago", "aid", "aim", "air", "all", "and", "any", "app", "arc", "are",
     "arm", "art", "ask", "bad", "bag", "ban", "bar", "bat", "bay", "bed", "bet", "bid", "big",
     "bin", "bit", "bot", "box", "boy", "bro", "bug", "bus", "but", "buy", "bye", "can", "cap",
@@ -209,7 +210,7 @@ const RUSSIAN_CORE: &[&str] = &[
     "легко", "лет", "ли", "либо", "лишь", "лучше", "люблю", "люди", "мало", "меня", "место", "мир", "мира",
     "мне", "мной", "много", "мог", "могу", "может", "можно", "мой", "моя", "моё", "мое",
     "мои", "мы", "на", "над", "надо", "назад", "напиши", "например", "нас", "начать", "наш",
-    "наша", "наше", "наши", "не", "него", "нее", "неё", "ней", "нельзя", "нем", "нём",
+    "наша", "наше", "наши", "не", "него", "нее", "неё", "ней", "нельзя", "нем", "нём", "нибудь",
     "немного", "нет", "ни", "никогда", "никто", "ним", "них", "ничего", "но", "новая",
     "новое", "новый", "нормально", "норм", "ночь", "ну", "нужен", "нужна", "нужно", "нужны",
     "о", "об", "оба", "обнови", "обычно", "один", "одна", "одно", "ок", "окей", "окно", "он",
@@ -225,7 +226,7 @@ const RUSSIAN_CORE: &[&str] = &[
     "серьёзно", "сеть", "система", "скажи", "сказал", "сколько", "скоро", "следующий",
     "слишком", "слово", "сложно", "слушай", "смотри", "сначала", "снова", "со", "совсем",
     "согласен", "согласна", "сохрани", "спасибо", "спс", "сразу", "стало", "старый",
-    "стоит", "супер", "сюда", "так", "также", "такая", "такие", "такой", "такое", "там",
+    "стоит", "супер", "сюда", "так", "также", "таки", "такая", "такие", "такой", "такое", "там",
     "тебя", "тебе", "текст", "тема", "теперь", "то", "тобой", "тогда", "того", "тоже",
     "только", "том", "тому", "топ", "тот", "точно", "трей", "три", "тут", "ты", "у",
     "убери", "уже", "узнать", "установи", "утро", "файл", "файлы", "хватит", "хорошо",
@@ -237,6 +238,16 @@ const RUSSIAN_CORE: &[&str] = &[
 fn en_set() -> &'static HashSet<&'static str> {
     static EN: OnceLock<HashSet<&'static str>> = OnceLock::new();
     EN.get_or_init(|| ENGLISH_CORE.iter().copied().collect())
+}
+
+fn en_sorted() -> &'static Vec<&'static str> {
+    static EN_SORTED: OnceLock<Vec<&'static str>> = OnceLock::new();
+    EN_SORTED.get_or_init(|| {
+        let mut v: Vec<&'static str> = ENGLISH_CORE.to_vec();
+        v.sort_unstable();
+        v.dedup();
+        v
+    })
 }
 
 fn ru_set() -> &'static HashSet<&'static str> {
@@ -251,13 +262,15 @@ pub fn in_builtin_en(lower: &str) -> bool {
 
 /// Возвращает `true`, если во встроенном словаре есть слово строго длиннее `lower`, начинающееся с `lower`
 /// (защита незаконченных английских слов вроде `chro` → `chrome`, `ult` → `ultra`, `disc` → `discord` при паузе).
+/// Работает за `O(log N)` через бинарный поиск по кэшированному отсортированному лексикону.
 pub fn is_builtin_en_prefix(lower: &str) -> bool {
     if lower.is_empty() || !lower.is_ascii() {
         return false;
     }
-    ENGLISH_CORE
-        .iter()
-        .any(|w| w.len() > lower.len() && w.starts_with(lower))
+    let list = en_sorted();
+    let idx = list.partition_point(|&w| w <= lower);
+    list.get(idx)
+        .is_some_and(|w| w.len() > lower.len() && w.starts_with(lower))
 }
 
 /// Проверяет наличие слова в базовом ядре русских слов.
@@ -304,26 +317,33 @@ pub fn looks_plausible_en(lower: &str) -> bool {
     true
 }
 
-/// Базовая фонотактическая проверка русского слова (используется как дополнительная защита).
+/// Базовая фонотактическая проверка русского слова (допускает одиночный внутренний дефис `-`).
 pub fn looks_plausible_ru(lower: &str) -> bool {
     if in_builtin_ru(lower) {
         return true;
     }
-    let chars: Vec<char> = lower.chars().collect();
-    if chars.is_empty() || !chars.iter().all(|&c| is_russian_letter(c)) {
+    if lower.contains('-') {
+        let mut parts = lower.split('-');
+        let (Some(a), Some(b), None) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        return !a.is_empty() && !b.is_empty() && looks_plausible_ru(a) && looks_plausible_ru(b);
+    }
+    let Some(first) = lower.chars().next() else {
+        return false;
+    };
+    if !lower.chars().all(is_russian_letter) {
         return false;
     }
     // Ъ/Ь/Ы не могут начинать слово в русском языке
-    if matches!(chars[0], 'ъ' | 'ь' | 'ы') {
+    if matches!(first, 'ъ' | 'ь' | 'ы') {
         return false;
     }
-    // После Ц/Ч/Щ/Ш не бывает некоторых невозможных комбинаций вроде чъ, шьь, йй
     if lower.contains("йй") || lower.contains("ъъ") || lower.contains("ьь") || lower.contains("ыы") {
         return false;
     }
     // Кроме кратких предлогов из словаря (в, к, с), в русском слове есть гласная.
-    let is_ru_vowel = |c: char| {
+    lower.chars().any(|c| {
         matches!(c, 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я')
-    };
-    chars.iter().any(|&c| is_ru_vowel(c))
+    })
 }

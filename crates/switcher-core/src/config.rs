@@ -203,6 +203,21 @@ pub fn clamp_popup_rect(anchor: RectI, size: SizeI, work_area: RectI, margin_px:
     }
 }
 
+/// Склонение счётчика замен на русском языке (`1 замена`, `2 замены`, `5 замен`).
+pub fn format_replacements_ru(count: u64) -> String {
+    let mod100 = count % 100;
+    let word = if (11..=14).contains(&mod100) {
+        "замен"
+    } else {
+        match count % 10 {
+            1 => "замена",
+            2..=4 => "замены",
+            _ => "замен",
+        }
+    };
+    format!("{count} {word}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +250,16 @@ mod tests {
         let r = clamp_popup_rect(anchor, SizeI { width: 296, height: 240 }, work, 12);
         assert!(r.right <= work.right - 12);
         assert!(r.bottom <= work.bottom);
+    }
+
+    #[test]
+    fn formats_russian_replacement_counts() {
+        assert_eq!(format_replacements_ru(0), "0 замен");
+        assert_eq!(format_replacements_ru(1), "1 замена");
+        assert_eq!(format_replacements_ru(2), "2 замены");
+        assert_eq!(format_replacements_ru(5), "5 замен");
+        assert_eq!(format_replacements_ru(11), "11 замен");
+        assert_eq!(format_replacements_ru(21), "21 замена");
+        assert_eq!(format_replacements_ru(24), "24 замены");
     }
 }
