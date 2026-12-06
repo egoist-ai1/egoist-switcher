@@ -1,0 +1,412 @@
+//! Программный Direct2D + DirectWrite (`D2D1_RENDER_TARGET_TYPE_SOFTWARE`) без загрузки GPU-драйверов.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{POINT, RECT, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
+    D2D1_PIXEL_FORMAT, D2D_RECT_F,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_GDI_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+};
+use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
+use windows_numerics::Vector2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Weight {
+    Regular,
+    Medium,
+    SemiBold,
+    Bold,
+}
+
+impl Weight {
+    fn into_dw(self) -> DWRITE_FONT_WEIGHT {
+        match self {
+            Self::Regular => DWRITE_FONT_WEIGHT_REGULAR,
+            Self::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
+            Self::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            Self::Bold => DWRITE_FONT_WEIGHT_BOLD,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FormatKey {
+    family: String,
+    size_tenths: u16,
+    weight: Weight,
+    align: TextAlign,
+}
+
+pub struct D2DContext {
+    factory: ID2D1Factory,
+    dwrite: IDWriteFactory,
+    round_stroke: Option<ID2D1StrokeStyle>,
+    tabular_typo: Option<IDWriteTypography>,
+    format_cache: RefCell<HashMap<FormatKey, IDWriteTextFormat>>,
+}
+
+impl D2DContext {
+    pub fn new() -> windows::core::Result<Self> {
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }?;
+        let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }?;
+        let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            ..Default::default()
+        };
+        let round_stroke = unsafe { factory.CreateStrokeStyle(&stroke_props, None) }.ok();
+        let tabular_typo = unsafe { dwrite.CreateTypography() }.ok().and_then(|typo| {
+            let feat = DWRITE_FONT_FEATURE {
+                nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                parameter: 1,
+            };
+            unsafe { typo.AddFontFeature(feat) }.ok().map(|()| typo)
+        });
+
+        Ok(Self {
+            factory,
+            dwrite,
+            round_stroke,
+            tabular_typo,
+            format_cache: RefCell::new(HashMap::new()),
+        })
+    }
+
+    pub fn ui_font(&self) -> &'static str {
+        "Segoe UI Variable Text"
+    }
+
+    pub fn text_format(
+        &self,
+        family: &str,
+        px_size: f32,
+        weight: Weight,
+        align: TextAlign,
+    ) -> windows::core::Result<IDWriteTextFormat> {
+        let clamped = px_size.max(8.0);
+        let key = FormatKey {
+            family: family.to_string(),
+            size_tenths: (clamped * 10.0).round() as u16,
+            weight,
+            align,
+        };
+        if let Some(cached) = self.format_cache.borrow().get(&key) {
+            return Ok(cached.clone());
+        }
+
+        let fam = HSTRING::from(family);
+        let fmt = unsafe {
+            self.dwrite.CreateTextFormat(
+                &fam,
+                None,
+                weight.into_dw(),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                clamped,
+                w!("ru-RU"),
+            )
+        }?;
+        let d_align = match align {
+            TextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+            TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            TextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        };
+        unsafe {
+            let _ = fmt.SetTextAlignment(d_align);
+            let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if let Ok(ellipsis) = self.dwrite.CreateEllipsisTrimmingSign(&fmt) {
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                let _ = fmt.SetTrimming(&trim, &ellipsis);
+            }
+        }
+        self.format_cache.borrow_mut().insert(key, fmt.clone());
+        Ok(fmt)
+    }
+
+    fn create_layout_tnum(
+        &self,
+        text: &str,
+        fmt: &IDWriteTextFormat,
+        max_w: f32,
+        max_h: f32,
+    ) -> Option<IDWriteTextLayout> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let layout: IDWriteTextLayout = unsafe {
+            self.dwrite
+                .CreateTextLayout(&wide, fmt, max_w.max(1.0), max_h.max(1.0))
+        }
+        .ok()?;
+        if let Some(ref typo) = self.tabular_typo {
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: 0,
+                length: wide.len() as u32,
+            };
+            unsafe {
+                let _ = layout.SetTypography(typo, range);
+            }
+        }
+        Some(layout)
+    }
+
+    fn create_dc_target(
+        &self,
+        props: &D2D1_RENDER_TARGET_PROPERTIES,
+    ) -> windows::core::Result<ID2D1DCRenderTarget> {
+        unsafe { self.factory.CreateDCRenderTarget(props) }
+    }
+}
+
+pub struct Surface {
+    pub width: i32,
+    pub height: i32,
+    pub hdc: HDC,
+    bitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    rt: ID2D1DCRenderTarget,
+    round_stroke: Option<ID2D1StrokeStyle>,
+}
+
+impl Surface {
+    pub fn new_opaque(ctx: &D2DContext, width: i32, height: i32) -> windows::core::Result<Self> {
+        Self::new_mode(ctx, width, height, D2D1_ALPHA_MODE_IGNORE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE)
+    }
+
+    pub fn new_transparent(ctx: &D2DContext, width: i32, height: i32) -> windows::core::Result<Self> {
+        Self::new_mode(ctx, width, height, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
+    }
+
+    fn new_mode(
+        ctx: &D2DContext,
+        width: i32,
+        height: i32,
+        alpha_mode: D2D1_ALPHA_MODE,
+        text_aa: D2D1_TEXT_ANTIALIAS_MODE,
+    ) -> windows::core::Result<Self> {
+        let w = width.max(1);
+        let h = height.max(1);
+        let hdc = unsafe { CreateCompatibleDC(None) };
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits_ptr: *mut c_void = std::ptr::null_mut();
+        let bitmap = unsafe { CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) }?;
+        let old_obj = unsafe { SelectObject(hdc, bitmap.into()) };
+        unsafe {
+            std::ptr::write_bytes(bits_ptr.cast::<u8>(), 0, (w as usize) * (h as usize) * 4);
+        }
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: alpha_mode,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let rt = ctx.create_dc_target(&props)?;
+        let rc = RECT { left: 0, top: 0, right: w, bottom: h };
+        unsafe {
+            rt.BindDC(hdc, &rc)?;
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            rt.SetTextAntialiasMode(text_aa);
+        }
+        Ok(Self {
+            width: w,
+            height: h,
+            hdc,
+            bitmap,
+            old_obj,
+            rt,
+            round_stroke: ctx.round_stroke.clone(),
+        })
+    }
+
+    pub fn begin(&self, clear: D2D1_COLOR_F) {
+        unsafe {
+            self.rt.BeginDraw();
+            self.rt.Clear(Some(&clear));
+        }
+    }
+
+    pub fn end(&self) {
+        unsafe {
+            let _ = self.rt.EndDraw(None, None);
+            let _ = GdiFlush();
+        }
+    }
+
+    fn brush(&self, color: D2D1_COLOR_F) -> windows::core::Result<ID2D1SolidColorBrush> {
+        unsafe { self.rt.CreateSolidColorBrush(&color, None) }
+    }
+
+    pub fn fill_rounded_rect(&self, rect: D2D_RECT_F, radius: f32, color: D2D1_COLOR_F) {
+        if let Ok(br) = self.brush(color) {
+            let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+            unsafe { self.rt.FillRoundedRectangle(&rr, &br) };
+        }
+    }
+
+    pub fn stroke_rounded_rect(&self, rect: D2D_RECT_F, radius: f32, color: D2D1_COLOR_F, width: f32) {
+        if let Ok(br) = self.brush(color) {
+            let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+            unsafe { self.rt.DrawRoundedRectangle(&rr, &br, width, None) };
+        }
+    }
+
+    pub fn fill_rect(&self, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
+        if let Ok(br) = self.brush(color) {
+            unsafe { self.rt.FillRectangle(&rect, &br) };
+        }
+    }
+
+    pub fn draw_line(&self, p0: Vector2, p1: Vector2, color: D2D1_COLOR_F, width: f32) {
+        if let Ok(br) = self.brush(color) {
+            unsafe { self.rt.DrawLine(p0, p1, &br, width, self.round_stroke.as_ref()) };
+        }
+    }
+
+    pub fn fill_ellipse(&self, center: Vector2, rx: f32, ry: f32, color: D2D1_COLOR_F) {
+        if let Ok(br) = self.brush(color) {
+            let ell = D2D1_ELLIPSE { point: center, radiusX: rx, radiusY: ry };
+            unsafe { self.rt.FillEllipse(&ell, &br) };
+        }
+    }
+
+    pub fn draw_text(&self, text: &str, fmt: &IDWriteTextFormat, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
+        if let Ok(br) = self.brush(color) {
+            let snapped = D2D_RECT_F {
+                left: rect.left.round(),
+                top: rect.top.round(),
+                right: rect.right.round(),
+                bottom: rect.bottom.round(),
+            };
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            unsafe {
+                self.rt.DrawText(
+                    &wide,
+                    fmt,
+                    &snapped,
+                    &br,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_GDI_NATURAL,
+                );
+            }
+        }
+    }
+
+    pub fn draw_text_tabular(
+        &self,
+        ctx: &D2DContext,
+        text: &str,
+        fmt: &IDWriteTextFormat,
+        rect: D2D_RECT_F,
+        color: D2D1_COLOR_F,
+    ) {
+        let Some(layout) = ctx.create_layout_tnum(text, fmt, rect.right - rect.left, rect.bottom - rect.top) else {
+            self.draw_text(text, fmt, rect, color);
+            return;
+        };
+        if let Ok(br) = self.brush(color) {
+            let origin = Vector2 { X: rect.left.round(), Y: rect.top.round() };
+            unsafe { self.rt.DrawTextLayout(origin, &layout, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+        }
+    }
+
+    /// Рисует фирменные тонкие кресты приводки Egoist Grid в четырёх углах окна.
+    pub fn draw_corner_reg_marks(&self, margin_px: f32, arm_px: f32, color: D2D1_COLOR_F) {
+        let w = self.width as f32;
+        let h = self.height as f32;
+        for (cx, cy) in [
+            (margin_px, margin_px),
+            (w - margin_px, margin_px),
+            (margin_px, h - margin_px),
+            (w - margin_px, h - margin_px),
+        ] {
+            self.draw_line(
+                Vector2 { X: cx - arm_px, Y: cy },
+                Vector2 { X: cx + arm_px, Y: cy },
+                color,
+                1.0,
+            );
+            self.draw_line(
+                Vector2 { X: cx, Y: cy - arm_px },
+                Vector2 { X: cx, Y: cy + arm_px },
+                color,
+                1.0,
+            );
+        }
+    }
+
+    pub fn to_icon(&self) -> Option<HICON> {
+        let info = ICONINFO {
+            fIcon: true.into(),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: self.bitmap,
+            hbmColor: self.bitmap,
+        };
+        unsafe { CreateIconIndirect(&info) }.ok()
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.hdc, self.old_obj);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.hdc);
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_size_point(_: (SIZE, POINT)) {}

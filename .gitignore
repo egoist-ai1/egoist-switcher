@@ -1,0 +1,6 @@
+/target/
+/artifacts/
+/backups/
+*.pdb
+*.log
+.DS_Store
