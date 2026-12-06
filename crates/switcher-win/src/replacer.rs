@@ -66,8 +66,8 @@ fn send_batch(batch: &[INPUT]) {
     }
 }
 
-/// Заменяет последнее слово в активном окне: стирает `erase_chars`, ждёт 10 мс (для Electron/Discord),
-/// вводит `replacement` + разделитель и переключает раскладку окна.
+/// Заменяет последнее слово в активном окне: объединяет стирание `erase_chars`, ввод `replacement`
+/// (и пробела/знака) в один неделимый пакет `SendInput` ядра Windows, затем переключает раскладку окна.
 pub fn replace_typed_word(
     ctx: &ForegroundContext,
     erase_chars: usize,
@@ -75,26 +75,19 @@ pub fn replace_typed_word(
     trailing_delim: Option<char>,
     target_lang: LayoutLang,
 ) {
-    let mut erase_batch = Vec::with_capacity(erase_chars * 2 + 4);
-    release_modifiers_if_pressed(&mut erase_batch);
+    let mut batch = Vec::with_capacity(erase_chars * 2 + replacement.len() * 2 + 8);
+    release_modifiers_if_pressed(&mut batch);
     for _ in 0..erase_chars {
-        erase_batch.push(key_event(VK_BACK, 0, Default::default()));
-        erase_batch.push(key_event(VK_BACK, 0, KEYEVENTF_KEYUP));
+        batch.push(key_event(VK_BACK, 0, Default::default()));
+        batch.push(key_event(VK_BACK, 0, KEYEVENTF_KEYUP));
     }
-    send_batch(&erase_batch);
-    // Переключаем раскладку сразу до ввода: Unicode-пакет не зависит от раскладки, а окно успевает сменить язык к следующей букве.
-    switch_window_layout(ctx, target_lang);
+    push_unicode_str(&mut batch, replacement);
 
-    if erase_chars > 0 {
-        thread::sleep(Duration::from_millis(10));
-    }
-
-    let mut type_batch = Vec::with_capacity(replacement.len() * 2 + 4);
-    push_unicode_str(&mut type_batch, replacement);
     match trailing_delim {
         Some('\n' | '\r') => {
-            send_batch(&type_batch);
-            thread::sleep(Duration::from_millis(15));
+            send_batch(&batch);
+            switch_window_layout(ctx, target_lang);
+            thread::sleep(Duration::from_millis(12));
             let enter = [
                 key_event(VK_RETURN, 0, Default::default()),
                 key_event(VK_RETURN, 0, KEYEVENTF_KEYUP),
@@ -104,11 +97,13 @@ pub fn replace_typed_word(
         Some(delim) => {
             let mut buf = [0u8; 4];
             let s = delim.encode_utf8(&mut buf);
-            push_unicode_str(&mut type_batch, s);
-            send_batch(&type_batch);
+            push_unicode_str(&mut batch, s);
+            send_batch(&batch);
+            switch_window_layout(ctx, target_lang);
         }
         None => {
-            send_batch(&type_batch);
+            send_batch(&batch);
+            switch_window_layout(ctx, target_lang);
         }
     }
 }

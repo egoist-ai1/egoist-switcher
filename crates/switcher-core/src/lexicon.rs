@@ -36,7 +36,7 @@ const ENGLISH_CORE: &[&str] = &[
     "sim", "sin", "sip", "sir", "sit", "six", "ski", "sky", "sly", "sob", "sod", "son", "spa",
     "spy", "sql", "src", "ssd", "ssh", "std", "sub", "sum", "sun", "sup", "sys", "tab", "tag",
     "tan", "tap", "tar", "tax", "tcp", "tea", "ten", "the", "thx", "tie", "tin", "tip", "toe",
-    "ton", "too", "top", "tot", "toy", "try", "tux", "two", "udp", "ui", "url", "usb", "use",
+    "ton", "too", "top", "toy", "try", "tux", "two", "udp", "ui", "url", "usb", "use",
     "ux", "van", "var", "vet", "vfx", "via", "vid", "vim", "vip", "vm", "vpn", "vrm", "war",
     "was", "way", "web", "wet", "who", "why", "win", "wit", "won", "wow", "wp", "wtf", "www",
     "xml", "yes", "yet", "you", "zen", "zip", "zoo",
@@ -187,6 +187,23 @@ const ENGLISH_CORE: &[&str] = &[
     "work", "worker", "world", "worry", "worse", "worst", "worth", "would", "wound", "wrap",
     "write", "writer", "wrong", "wrote", "xbox", "yaml", "yandex", "yard", "yeah", "year",
     "yellow", "young", "your", "yours", "youtube", "zero", "zone", "zoom",
+    // Дополнительные современные IT, AI, CLI, железо и чат-слова
+    "afk", "asap", "aws", "azure", "brb", "btw", "caddy", "clash", "cloudflare", "cmake", "cuda",
+    "csv", "ddr", "deepseek", "deno", "dhcp", "diy", "dj", "django", "dlss", "dm", "dvd", "dvi",
+    "emacs", "esbuild", "eta", "ez", "ffmpeg", "figma", "flac", "fsr", "ftp", "fyi", "gcc", "gcp",
+    "gguf", "ggwp", "gif", "gpt", "grpc", "gtx", "hdmi", "hdr", "helm", "heroku", "hf", "irl",
+    "jpeg", "jpg", "jsx", "jwt", "kafka", "kubectl", "kubernetes", "kysona", "llama", "llvm",
+    "lmao", "lmfao", "mfa", "mihomo", "mingw", "minio", "mistral", "mkv", "mongo", "msi", "msvc",
+    "msys", "mypy", "mysql", "nah", "nat", "neovim", "netlify", "nextjs", "ngl", "nginx", "nodejs",
+    "nope", "nvme", "oauth", "obsidian", "ogg", "oled", "ollama", "onnx", "op", "openvpn", "otf",
+    "playwright", "pm", "podman", "poetry", "postgres", "postgresql", "pov", "pwsh", "qled",
+    "quic", "qwen", "rar", "rbac", "reactjs", "regex", "rn", "rofl", "rtf", "rtx", "ruff",
+    "rustacean", "rustc", "rustfmt", "rustup", "rx", "sata", "scss", "sftp", "singbox", "smh",
+    "smtp", "sqlite", "ssl", "sso", "subagent", "sus", "svg", "tailscale", "tailwindcss", "tauri",
+    "tbh", "tiff", "tldr", "tls", "tmux", "torch", "traefik", "tsv", "tsx", "ttf", "ty", "utf",
+    "vercel", "vga", "vless", "vllm", "vmess", "vps", "vram", "vuejs", "wasm", "wav", "webp",
+    "webpack", "wfh", "whisper", "wifi", "wireguard", "wlan", "woff", "wsl", "xlsx", "xray",
+    "yep", "yup", "zerotier", "zsh",
 ];
 
 const RUSSIAN_CORE: &[&str] = &[
@@ -233,6 +250,31 @@ const RUSSIAN_CORE: &[&str] = &[
     "хотел", "хочу", "хоть", "хотя", "хуже", "чего", "чем", "через", "что", "чтоб", "чтобы",
     "чуть", "щас", "экрана", "экран", "эт", "эта", "эти", "этим", "этих", "это", "этого",
     "этом", "этому", "эту", "я", "язык",
+    // Разговорная речь, междометия, чат-сленг, опечатки, IT-русизмы
+    "ага", "ай", "аирподсы", "алё", "алло", "ало", "апдейт", "ау", "афигеть", "ах", "ахах",
+    "ахаха", "баг", "баги", "база", "бб", "бля", "бомба", "бот", "братан", "браузер", "бро",
+    "бэкенд", "вабще", "ваще", "видюха", "винда", "войс", "воще", "вп", "вроде", "вродь",
+    "всетаки", "всётаки", "гдето", "гитхаб", "го", "гугл", "дану", "дарова", "дауж", "деплой",
+    "дискорд", "дичь", "дофига", "дратути", "емае", "ёлки", "елки", "ёмаё", "ёж", "жёстко",
+    "жестко", "жиза", "зач", "зашибись", "збс", "здарова", "здорово", "здорова", "здрасте",
+    "здрасьте", "изи", "изич", "имба", "имхо", "инфа", "кайф", "какаято", "какоето", "какойто",
+    "както", "канеш", "капец", "кек", "клава", "класс", "классно", "коммит", "компик", "конеш",
+    "конфа", "короч", "красава", "красавчик", "кринж", "круто", "круть", "крутяк", "кст",
+    "кста", "ктото", "ку", "кудато", "куку", "лагает", "лаги", "ладн", "лол", "люто", "мда",
+    "мдауж", "мдэ", "мерж", "ммм", "молодца", "мощь", "муть", "мышка", "нах", "нафиг", "неа",
+    "нейронка", "нейросеть", "нифига", "ниче", "ничё", "ничо", "ништяк", "нормик", "нормуль",
+    "ноут", "нуда", "ого", "огонь", "ой", "окай", "оперативка", "отл", "офигенно", "офигеть",
+    "ох", "пасиб", "пасиба", "пинг", "пипец", "плиз", "пжлст", "подсы", "покеда", "пон",
+    "понятненько", "пофиг", "поч", "почемуто", "прив", "приветик", "приветики", "прикол",
+    "прикольно", "прога", "промпт", "прост", "проц", "пруф", "пруфы", "пулл", "пуш", "пушка",
+    "реал", "реальн", "релиз", "респект", "рофл", "рофлю", "седня", "сёдня", "скрипт", "сори",
+    "сорри", "сорян", "спасиб", "споки", "ссд", "стим", "телега", "типа", "типо", "тож", "ток",
+    "тока", "токен", "токены", "тольк", "топчик", "треш", "трэш", "тултип", "угу", "удачи",
+    "уж", "умница", "ух", "уши", "фиг", "фига", "фигеть", "фигня", "фикс", "фича", "флайаут",
+    "фпс", "фронтенд", "фу", "хах", "хаха", "хех", "хз", "хихи", "хм", "хмм", "хрень",
+    "чатик", "че", "чё", "чел", "чет", "чёт", "четко", "чётко", "чето", "чёто", "чо", "чтоли",
+    "штоли", "чтото", "чувак", "шоб", "што", "ща", "эге", "эй", "эх", "ютуб", "яндекс", "ясн",
+    "ясненько", "ясно",
 ];
 
 fn en_set() -> &'static HashSet<&'static str> {
@@ -279,33 +321,76 @@ pub fn in_builtin_ru(lower: &str) -> bool {
 }
 
 /// Фонотактическая эвристика английского слова: отсекает очевидную абракадабру на латинице
-/// (`ghbdtn`, `cjukfcty`, `rfr`, `ytrewq`) без использования нейросети.
+/// (`ghbdtn`, `cjukfcty`, `rfr`, `ytrewq`, `vlf`, `dfot`, `rfrjq`) без использования нейросети.
 pub fn looks_plausible_en(lower: &str) -> bool {
     if in_builtin_en(lower) {
         return true;
     }
-    let chars: Vec<char> = lower.chars().collect();
-    if chars.len() < 2 || !chars.iter().all(|c| c.is_ascii_alphabetic()) {
+    if lower.len() < 2 || !lower.is_ascii() || !lower.bytes().all(|b| b.is_ascii_alphabetic()) {
         return false;
     }
+    let bytes = lower.as_bytes();
+    let is_v = |b: u8| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
+
     // В английском (кроме коротких аббревиатур, уже попавших в словарь) должна быть гласная.
-    let has_vowel = chars.iter().any(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y'));
-    if !has_vowel {
+    if !bytes.iter().copied().any(is_v) {
         return false;
     }
-    // Запрет грубых невозможных сочетаний для обычных английских слов
+
+    // Невозможные начала и сочетания латиницы при наборе русских слов на QWERTY
+    if (bytes[0] == b'y' && !is_v(bytes[1]) && bytes[1] != b't')
+        || (bytes[0] == b'v' && !is_v(bytes[1]))
+        || (bytes[0] == b'd' && !is_v(bytes[1]) && !matches!(bytes[1], b'r' | b'w'))
+        || (bytes[0] == b'x' && !is_v(bytes[1]))
+    {
+        return false;
+    }
+    if bytes[0] == b'f'
+        && matches!(
+            bytes[1],
+            b'b' | b'c' | b'd' | b'g' | b'h' | b'j' | b'k' | b'm' | b'n' | b'p' | b'q' | b's'
+                | b'v' | b'w' | b'x' | b'z'
+        )
+    {
+        return false;
+    }
+    if bytes[0] == b'b'
+        && matches!(
+            bytes[1],
+            b'c' | b'f' | b'g' | b'h' | b'k' | b'm' | b'n' | b'p' | b'q' | b'v' | b'w' | b'x'
+                | b'z'
+        )
+    {
+        return false;
+    }
+
+    for win in bytes.windows(2) {
+        let (a, b) = (win[0], win[1]);
+        // Буква 'j' в английском практически не стоит перед согласной или в самом конце слова
+        if a == b'j' && !matches!(b, b'a' | b'e' | b'i' | b'o' | b'u') {
+            return false;
+        }
+        // Буква 'q' в английском всегда идёт с 'u'
+        if a == b'q' && b != b'u' {
+            return false;
+        }
+    }
+    if matches!(*bytes.last().unwrap_or(&0), b'j' | b'q') {
+        return false;
+    }
+
     const IMPOSSIBLE_EN: &[&str] = &[
         "ghb", "ghj", "cj", "cjk", "jkf", "jkl", "ytr", "zxc", "qaz", "wsx", "edc", "fgh",
-        "gbd", "tnk", "dtn", "kpf", "vbh", "njn", "gtht", "ghjd", "jnm", "xnj", "rfr",
+        "gbd", "tnk", "dtn", "kpf", "vbh", "njn", "gtht", "ghjd", "jnm", "xnj", "rfr", "dfot",
+        "djot", "bpb", "rjhj", "gjy", "ytf", "njkm", "cjuk",
     ];
     if IMPOSSIBLE_EN.iter().any(|pat| lower.contains(pat)) {
         return false;
     }
-    // Не бывает 4+ согласных подряд в начале слова
-    let is_v = |c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y');
+    // Не бывает 4+ согласных подряд в начале слова или 6+ внутри слова
     let mut cons_run = 0;
-    for (idx, &ch) in chars.iter().enumerate() {
-        if is_v(ch) {
+    for (idx, &b) in bytes.iter().enumerate() {
+        if is_v(b) {
             cons_run = 0;
         } else {
             cons_run += 1;
@@ -315,6 +400,10 @@ pub fn looks_plausible_en(lower: &str) -> bool {
         }
     }
     true
+}
+
+fn is_ru_vowel(c: char) -> bool {
+    matches!(c, 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я')
 }
 
 /// Базовая фонотактическая проверка русского слова (допускает одиночный внутренний дефис `-`).
@@ -335,15 +424,57 @@ pub fn looks_plausible_ru(lower: &str) -> bool {
     if !lower.chars().all(is_russian_letter) {
         return false;
     }
-    // Ъ/Ь/Ы не могут начинать слово в русском языке
     if matches!(first, 'ъ' | 'ь' | 'ы') {
         return false;
     }
     if lower.contains("йй") || lower.contains("ъъ") || lower.contains("ьь") || lower.contains("ыы") {
         return false;
     }
-    // Кроме кратких предлогов из словаря (в, к, с), в русском слове есть гласная.
-    lower.chars().any(|c| {
-        matches!(c, 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я')
-    })
+    lower.chars().any(is_ru_vowel)
+}
+
+/// Строгая фонотактика русского слова для уверенного запасного слоя (опечатки, редкий сленг, склонения без словаря).
+pub fn looks_strong_ru(lower: &str) -> bool {
+    if in_builtin_ru(lower) {
+        return true;
+    }
+    if !looks_plausible_ru(lower) {
+        return false;
+    }
+    if let Some((a, b)) = lower.split_once('-') {
+        return looks_strong_ru(a) && looks_strong_ru(b);
+    }
+
+    let len = lower.chars().count();
+    let vowels = lower.chars().filter(|&c| is_ru_vowel(c)).count();
+    if len >= 4 && vowels * 4 < len {
+        return false;
+    }
+
+    let mut cons_run = 0usize;
+    for ch in lower.chars() {
+        if is_ru_vowel(ch) {
+            cons_run = 0;
+        } else {
+            cons_run += 1;
+            if cons_run >= 5 {
+                return false;
+            }
+        }
+    }
+
+    const FORBIDDEN_RU_PREFIXES: &[&str] = &[
+        "щт", "щк", "щп", "щм", "щс", "щл", "фд", "фц", "фс", "фг", "зщ", "здф", "цш", "сдщ",
+        "лг", "кгы", "нз", "рн",
+    ];
+    if FORBIDDEN_RU_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return false;
+    }
+
+    const FORBIDDEN_RU_FRAGMENTS: &[&str] = &[
+        "аы", "еы", "иы", "оы", "уы", "эы", "юы", "яы", "ёы", "гы", "кы", "хы", "жы", "шы", "чы",
+        "щы", "чя", "щя", "чю", "щю", "чъ", "щъ", "шъ", "жъ", "цъ", "йъ", "йь", "ьъ", "ъь", "уу",
+        "ьа", "ьу", "ьы", "ьэ",
+    ];
+    !FORBIDDEN_RU_FRAGMENTS.iter().any(|f| lower.contains(f))
 }

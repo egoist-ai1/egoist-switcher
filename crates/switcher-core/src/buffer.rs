@@ -2,6 +2,7 @@
 
 use crate::analyzer::{DecisionEngine, WordOracle};
 use crate::config::{SwitchDirection, SwitcherConfig};
+use crate::keymap::is_qwerty_ru_letter_punct;
 use std::collections::BTreeSet;
 
 /// Максимальная длина накапливаемого слова в буфере.
@@ -69,9 +70,13 @@ impl TypingTracker {
         (self.replacements_count, self.last_summary.clone())
     }
 
-    /// Возвращает `true`, если в буфере достаточно букв для отложенной автопроверки по паузе ввода.
+    /// Возвращает `true`, если в буфере достаточно букв (или 2 символа с русской буквой-пунктуацией, например `e;` → `уж`) для отложенной автопроверки.
     pub fn can_check_idle(&self) -> bool {
-        !self.idle_checked && self.current_word.chars().count() >= 3
+        if self.idle_checked {
+            return false;
+        }
+        let len = self.current_word.chars().count();
+        len >= 3 || (len == 2 && self.current_word.chars().any(is_qwerty_ru_letter_punct))
     }
 
     /// Возвращает `true`, если активно окно быстрого отката по `Backspace` после автозамены.
@@ -182,9 +187,6 @@ impl TypingTracker {
         now_ms: u64,
     ) -> KeyOutcome {
         self.idle_checked = true;
-        if self.current_word.chars().count() < 3 {
-            return KeyOutcome::Nothing;
-        }
         let Some(decision) = DecisionEngine::decide_idle(
             &self.current_word,
             config.auto_mode,
@@ -444,6 +446,31 @@ mod tests {
         assert!(!tracker.can_check_idle());
         assert_eq!(
             tracker.handle(InputEvent::IdleTick, &cfg, &oracle, 2_800),
+            KeyOutcome::Nothing
+        );
+
+        // Сброс и проверка `vlf` + `e;` (2 символа с точкой с запятой)
+        tracker.handle(InputEvent::ResetWord, &cfg, &oracle, 2_900);
+        for ch in "vlf".chars() {
+            tracker.handle(InputEvent::Char(ch), &cfg, &oracle, 3_000);
+        }
+        assert!(matches!(
+            tracker.handle(InputEvent::Delimiter(' '), &cfg, &oracle, 3_100),
+            KeyOutcome::ReplaceWord { ref replacement, trailing_delim: Some(' '), .. } if replacement == "мда"
+        ));
+        for ch in "e;".chars() {
+            tracker.handle(InputEvent::Char(ch), &cfg, &oracle, 3_200);
+        }
+        assert!(tracker.can_check_idle());
+        assert!(matches!(
+            tracker.handle(InputEvent::IdleTick, &cfg, &oracle, 3_700),
+            KeyOutcome::ReplaceWord { ref replacement, trailing_delim: None, .. } if replacement == "уж"
+        ));
+        for ch in "a,".chars() {
+            tracker.handle(InputEvent::Char(ch), &cfg, &oracle, 3_800);
+        }
+        assert_eq!(
+            tracker.handle(InputEvent::IdleTick, &cfg, &oracle, 4_300),
             KeyOutcome::Nothing
         );
     }

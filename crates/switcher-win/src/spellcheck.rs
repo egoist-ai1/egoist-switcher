@@ -147,6 +147,46 @@ mod tests {
             )
             .unwrap();
             assert_eq!(d_slash.replacement, "привет.");
+
+            for (raw, exp) in [
+                ("vlf", "мда"),
+                ("e;", "уж"),
+                ("nj;", "тож"),
+                ("pf", "за"),
+                ("bp", "из"),
+                ("ns", "ты"),
+                ("ds", "вы"),
+                ("ult", "где"),
+                ("ofc", "щас"),
+                ("tot", "еще"),
+                ("ghbdnt", "привте"),
+                ("dfot", "ваще"),
+                ("bpb", "изи"),
+                ("vlf/", "мда."),
+            ] {
+                let d = switcher_core::DecisionEngine::decide(
+                    raw,
+                    switcher_core::AutoMode::SmartBidirectional,
+                    &empty,
+                    &empty,
+                    &oracle,
+                )
+                .unwrap_or_else(|| panic!("должно переключиться при живом ISpellChecker: {raw}"));
+                assert_eq!(d.replacement, exp);
+            }
+            for keep in ["deepseek", "kubernetes", "kysona", "wireguard", "subagent"] {
+                assert!(
+                    switcher_core::DecisionEngine::decide(
+                        keep,
+                        switcher_core::AutoMode::SmartBidirectional,
+                        &empty,
+                        &empty,
+                        &oracle,
+                    )
+                    .is_none(),
+                    "'{keep}' не должно переводиться"
+                );
+            }
         }
         drop(oracle);
         if co_ok {

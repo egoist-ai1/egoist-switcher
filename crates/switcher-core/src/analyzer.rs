@@ -6,6 +6,7 @@ use crate::keymap::{
 };
 use crate::lexicon::{
     in_builtin_en, in_builtin_ru, is_builtin_en_prefix, looks_plausible_en, looks_plausible_ru,
+    looks_strong_ru,
 };
 use std::collections::BTreeSet;
 
@@ -43,6 +44,16 @@ const MIN_RU_TO_EN_CHARS: usize = 4;
 /// Чистый движок классификации слов (без потоков и Win32).
 pub struct DecisionEngine;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvalPass {
+    /// Точное словарное совпадение для полного токена (сохраняет буквенные клавиши `,`/`.`/`:`/`;`/`[`/`]`).
+    ExactFull,
+    /// Точное словарное совпадение после отделения ведущей/хвостовой пунктуации (`ghbdtn,`).
+    ExactTrimmed,
+    /// Уверенный фонотактический слой для опечаток, разговорных форм и редких склонений без словаря.
+    Phonotactic,
+}
+
 impl DecisionEngine {
     /// Оценивает токен после нажатия разделителя (`Пробел` / `Enter`).
     pub fn decide(
@@ -63,21 +74,26 @@ impl DecisionEngine {
             return None;
         }
 
-        // Вариант 1: проверяем целый токен (сохраняет буквенную пунктуацию QWERTY: `k.,k.`, `,kby`, `to;`).
-        if let Some(res) = evaluate_with_trim(raw_token, false, mode, ignored_words, session_ignored, oracle) {
+        // Проход 1: точное словарное совпадение целого токена (`vlf`, `e;`, `nj;`, `k.,k.`, `rfr-nj`).
+        if let Some(res) = evaluate_with_pass(raw_token, EvalPass::ExactFull, mode, ignored_words, session_ignored, oracle) {
             return Some(res);
         }
 
-        // Вариант 2: если слово оканчивается/начинается знаком препинания (`ghbdtn,`, `"ghbdtn"`), отделяем его и перепроверяем основу.
-        if let Some(res) = evaluate_with_trim(raw_token, true, mode, ignored_words, session_ignored, oracle) {
+        // Проход 2: точное словарное совпадение после отделения пунктуации (`ghbdtn,`, `"vlf"`).
+        if let Some(res) = evaluate_with_pass(raw_token, EvalPass::ExactTrimmed, mode, ignored_words, session_ignored, oracle) {
             return Some(res);
         }
 
-        // Вариант 3: хвостовая русская пунктуация, набранная на EN-клавишах (`/`, `&`, `^`, `$`), например `ghbdtn/` → `привет.`.
+        // Проход 3: запасной фонотактический слой для несловарных опечаток и сленга (`ghbdnt` → `привте`, `ghbdtncndb` → `приветстви`).
+        if let Some(res) = evaluate_with_pass(raw_token, EvalPass::Phonotactic, AutoMode::EnToRuOnly, ignored_words, session_ignored, oracle) {
+            return Some(res);
+        }
+
+        // Проход 4: хвостовая русская пунктуация на EN-клавишах (`/`, `&`, `^`, `$`), например `ghbdtn/` → `привет.`.
         evaluate_trailing_ru_punct(raw_token, ignored_words, session_ignored, oracle)
     }
 
-    /// Оценивает незавершённый токен при короткой паузе ввода без нажатия пробела (`ghbdtn` → `привет`).
+    /// Оценивает незавершённый токен при короткой паузе ввода без нажатия пробела (`ghbdtn` → `привет`, `e;` → `уж`).
     /// Срабатывает только в сторону EN → RU и защищает незаконченные английские префиксы (`chro`, `ult`, `disc`).
     pub fn decide_idle(
         raw_token: &str,
@@ -86,13 +102,19 @@ impl DecisionEngine {
         session_ignored: &BTreeSet<String>,
         oracle: &dyn WordOracle,
     ) -> Option<AutoDecision> {
-        if mode == AutoMode::ManualOnly || raw_token.chars().count() < 3 {
+        let char_len = raw_token.chars().count();
+        let has_qwerty_punct = raw_token.chars().any(is_qwerty_ru_letter_punct);
+        if mode == AutoMode::ManualOnly || char_len < 2 || (char_len == 2 && !has_qwerty_punct) {
+            return None;
+        }
+        let lower_raw = raw_token.to_lowercase();
+        if ignored_words.contains(&lower_raw) || session_ignored.contains(&lower_raw) {
             return None;
         }
         if should_skip_technical_token(raw_token) {
             return None;
         }
-        // Не трогаем незаконченное слово с обычной ведущей/хвостовой пунктуацией, кроме буквенных клавиш QWERTY (`;`, `'`, `[`, `]`, `,`, `.`, `` ` ``).
+        // Не трогаем незаконченное слово с обычной пунктуацией, кроме буквенных клавиш QWERTY (`;`, `'`, `[`, `]`, `,`, `.`, `` ` ``).
         if raw_token
             .chars()
             .any(|ch| !ch.is_ascii_alphabetic() && !is_qwerty_ru_letter_punct(ch))
@@ -100,25 +122,46 @@ impl DecisionEngine {
             return None;
         }
 
-        let decision = evaluate_with_trim(
-            raw_token,
-            false,
-            AutoMode::EnToRuOnly,
-            ignored_words,
-            session_ignored,
-            oracle,
-        )?;
-        if decision.direction != SwitchDirection::EnToRu {
-            return None;
-        }
-
-        let lower_raw = raw_token.to_lowercase();
-        let has_qwerty_punct = raw_token.chars().any(is_qwerty_ru_letter_punct);
         if !has_qwerty_punct && is_builtin_en_prefix(&lower_raw) {
             return None;
         }
 
-        let char_len = raw_token.chars().count();
+        if char_len == 2 {
+            // 2-символьный токен со знаковой буквой (`e;` → `уж`, `j[` → `ох`) меняем только при точном словарном совпадении.
+            return evaluate_with_pass(
+                raw_token,
+                EvalPass::ExactFull,
+                AutoMode::EnToRuOnly,
+                ignored_words,
+                session_ignored,
+                oracle,
+            );
+        }
+
+        let decision = evaluate_with_pass(
+            raw_token,
+            EvalPass::ExactFull,
+            AutoMode::EnToRuOnly,
+            ignored_words,
+            session_ignored,
+            oracle,
+        )
+        .or_else(|| {
+            (char_len >= 4).then(|| {
+                evaluate_with_pass(
+                    raw_token,
+                    EvalPass::Phonotactic,
+                    AutoMode::EnToRuOnly,
+                    ignored_words,
+                    session_ignored,
+                    oracle,
+                )
+            })?
+        })?;
+
+        if decision.direction != SwitchDirection::EnToRu {
+            return None;
+        }
         if char_len >= 4 || !looks_plausible_en(&lower_raw) || has_qwerty_punct {
             Some(decision)
         } else {
@@ -127,14 +170,15 @@ impl DecisionEngine {
     }
 }
 
-fn evaluate_with_trim(
+fn evaluate_with_pass(
     raw_token: &str,
-    aggressive_punct: bool,
+    pass: EvalPass,
     mode: AutoMode,
     ignored_words: &BTreeSet<String>,
     session_ignored: &BTreeSet<String>,
     oracle: &dyn WordOracle,
 ) -> Option<AutoDecision> {
+    let aggressive_punct = pass != EvalPass::ExactFull;
     let (prefix, stem, suffix) = split_token_edges(raw_token, aggressive_punct);
     if stem.chars().count() < 2 {
         return None;
@@ -191,7 +235,7 @@ fn evaluate_with_trim(
 
     if has_ascii_alpha || has_qwerty_ru_punct {
         // Кандидат EN → RU
-        if !has_qwerty_ru_punct && is_valid_en_or_hyphenated(&lower_stem, oracle) {
+        if !has_qwerty_ru_punct && is_valid_en_for_switcher(&lower_stem, oracle) {
             return None;
         }
         let converted = convert_text(stem, SwitchDirection::EnToRu, false);
@@ -199,15 +243,22 @@ fn evaluate_with_trim(
         if !looks_plausible_ru(&lower_ru) {
             return None;
         }
-        if !is_valid_ru_or_hyphenated(&lower_ru, oracle) {
-            // Допускаем эвристический перевод без словаря только после отделения хвостовой пунктуации
-            // (напр. редкое слово с внутренним `,`/`.`/`;`/`[` вроде `z,kjrj`), чтобы `ghbdtn,` не стал `приветб`!
-            let has_strong_ru_marker =
-                aggressive_punct && has_qwerty_ru_punct && !looks_plausible_en(&lower_stem);
-            if !has_strong_ru_marker {
-                return None;
+
+        let accept = match pass {
+            EvalPass::ExactFull | EvalPass::ExactTrimmed => is_valid_ru_or_hyphenated(&lower_ru, oracle),
+            EvalPass::Phonotactic => {
+                let stem_chars = stem.chars().count();
+                let en_vowel = lower_stem
+                    .bytes()
+                    .any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'));
+                let long_or_clear = stem_chars >= 4 || has_qwerty_ru_punct || (stem_chars >= 3 && !en_vowel);
+                long_or_clear && !looks_plausible_en(&lower_stem) && looks_strong_ru(&lower_ru)
             }
+        };
+        if !accept {
+            return None;
         }
+
         return Some(AutoDecision {
             original: raw_token.to_string(),
             replacement: format!("{prefix}{converted}{suffix}"),
@@ -215,7 +266,11 @@ fn evaluate_with_trim(
         });
     }
 
-    if mode == AutoMode::SmartBidirectional && has_ru_alpha && stem.chars().count() >= MIN_RU_TO_EN_CHARS {
+    if pass != EvalPass::Phonotactic
+        && mode == AutoMode::SmartBidirectional
+        && has_ru_alpha
+        && stem.chars().count() >= MIN_RU_TO_EN_CHARS
+    {
         // Кандидат RU → EN (осторожно, только если русского слова точно нет, а английское точно существует!)
         if oracle.is_valid_ru(&lower_stem) {
             return None;
@@ -237,12 +292,26 @@ fn evaluate_with_trim(
     None
 }
 
-fn is_valid_en_or_hyphenated(lower: &str, oracle: &dyn WordOracle) -> bool {
+fn is_valid_en_for_switcher(lower: &str, oracle: &dyn WordOracle) -> bool {
+    if in_builtin_en(lower) {
+        return true;
+    }
+    // 2-буквенные комбинации вне встроенного списка не отдаём ISpellChecker(en-US), чтобы не блокировать `pf`, `bp`, `ns`, `ds`.
+    if lower.len() == 2 {
+        return false;
+    }
+    // Частые 3-буквенные русские слова в QWERTY имеют приоритет над редкими EN-аббревиатурами ISpellChecker.
+    if matches!(
+        lower,
+        "ult" | "ofc" | "tot" | "vlf" | "ytf" | "bpb" | "gjy" | "rjh" | "pyf"
+    ) {
+        return false;
+    }
     if oracle.is_valid_en(lower) {
         return true;
     }
     if let Some((a, b)) = lower.split_once('-') {
-        return oracle.is_valid_en(a) && oracle.is_valid_en(b);
+        return is_valid_en_for_switcher(a, oracle) && is_valid_en_for_switcher(b, oracle);
     }
     false
 }
@@ -268,18 +337,28 @@ fn evaluate_trailing_ru_punct(
         return None;
     }
     let tail = &raw_token[head.len()..];
-    let head_dec = evaluate_with_trim(
+    let head_dec = evaluate_with_pass(
         head,
-        false,
+        EvalPass::ExactFull,
         AutoMode::EnToRuOnly,
         ignored_words,
         session_ignored,
         oracle,
     )
     .or_else(|| {
-        evaluate_with_trim(
+        evaluate_with_pass(
             head,
-            true,
+            EvalPass::ExactTrimmed,
+            AutoMode::EnToRuOnly,
+            ignored_words,
+            session_ignored,
+            oracle,
+        )
+    })
+    .or_else(|| {
+        evaluate_with_pass(
+            head,
+            EvalPass::Phonotactic,
             AutoMode::EnToRuOnly,
             ignored_words,
             session_ignored,
@@ -367,6 +446,29 @@ mod tests {
             ("ghbdtn///", "привет..."),
             ("rfr&", "как?"),
             ("ghbvth^", "пример:"),
+            ("vlf", "мда"),
+            ("e;", "уж"),
+            ("nj;", "тож"),
+            ("pf", "за"),
+            ("bp", "из"),
+            ("ns", "ты"),
+            ("ds", "вы"),
+            ("ult", "где"),
+            ("ofc", "щас"),
+            ("tot", "еще"),
+            ("ytf", "неа"),
+            ("dfot", "ваще"),
+            ("djot", "воще"),
+            ("bpb", "изи"),
+            ("gjy", "пон"),
+            ("rjhjx", "короч"),
+            ("ghbdnt", "привте"),
+            ("rfrjqnj", "какойто"),
+            ("ghbdtncndb", "приветстви"),
+            ("cjukfcy", "согласн"),
+            ("xnjk", "чтол"),
+            ("njkmr", "тольк"),
+            ("vlf/", "мда."),
         ] {
             let dec = DecisionEngine::decide(
                 input,
@@ -398,11 +500,32 @@ mod tests {
             "to",
             "net",
             "god",
-            "tot",
             "api-key",
             "cd/",
             "src/main",
             "a&b",
+            "logitech",
+            "deepseek",
+            "kubernetes",
+            "cloudflare",
+            "antigravity",
+            "tailwindcss",
+            "kysona",
+            "keychron",
+            "wireguard",
+            "neovim",
+            "playwright",
+            "clippy",
+            "hyperx",
+            "subagent",
+            "rustacean",
+            "postgresql",
+            "json",
+            "rtx",
+            "dlss",
+            "vpn",
+            "ssh",
+            "docker",
             "GitHub",
             "AirPods",
             "API",
@@ -487,9 +610,13 @@ mod tests {
         let oracle = DefaultWordOracle;
         let empty = BTreeSet::new();
 
-        // Пауза на слове без пробела: EN → RU срабатывает, когда слово не похоже на английский префикс
+        // Пауза на слове без пробела: EN → RU срабатывает, включая `e;` (2 символа) и опечатки `ghbdnt`
         for (input, expected) in [
+            ("vlf", "мда"),
+            ("e;", "уж"),
+            ("nj;", "тож"),
             ("ghbdtn", "привет"),
+            ("ghbdnt", "привте"),
             ("cjukfcty", "согласен"),
             ("k.,k.", "люблю"),
             ("[jhjij", "хорошо"),
@@ -510,8 +637,8 @@ mod tests {
             assert_eq!(dec.direction, SwitchDirection::EnToRu);
         }
 
-        // Незаконченные префиксы английских слов и уже валидные слова на паузе не трогаются
-        for prefix_or_en in ["ult", "chro", "disc", "tele", "ant", "hello", "pro"] {
+        // Незаконченные префиксы английских слов, валидные слова и случайная 2-символьная пунктуация не трогаются
+        for prefix_or_en in ["ult", "tot", "chro", "disc", "tele", "ant", "hello", "pro", "a,"] {
             assert!(
                 DecisionEngine::decide_idle(
                     prefix_or_en,
