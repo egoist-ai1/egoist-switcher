@@ -1,5 +1,5 @@
-//! Глобальный перехват клавиатуры `WH_KEYBOARD_LL`, сброс по реальному клику `WH_MOUSE_LL`
-//! и смене окна (`SetWinEventHook`), а также рабочий поток проверки слов с Windows `ISpellChecker`.
+//! Глобальный перехват клавиатуры `WH_KEYBOARD_LL`, событийный сброс по смене фокуса/окна (`SetWinEventHook`)
+//! и рабочий поток проверки слов с Windows `ISpellChecker`.
 
 use crate::context::{query_active_hkl, query_foreground, switch_window_layout};
 use crate::logging::log_line;
@@ -20,9 +20,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HHOOK,
-    KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_OBJECT_FOCUS,
+    EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL,
+    WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 const DOUBLE_SHIFT_MAX_MS: u64 = 380;
@@ -104,11 +104,10 @@ struct HookShared {
 
 static GLOBAL_SHARED: Mutex<Option<Arc<HookShared>>> = Mutex::new(None);
 
-/// Управляет низкоуровневым хуком клавиатуры, кликов мыши, сменой окна и фоновым оракулом орфографии.
+/// Управляет низкоуровневым хуком клавиатуры, событийными WinEvent-хуками фокуса/окна и фоновым оракулом орфографии.
 pub struct EngineService {
     shared: Arc<HookShared>,
     kb_hook: Option<HHOOK>,
-    mouse_hook: Option<HHOOK>,
     event_hooks: Vec<HWINEVENTHOOK>,
     worker: Option<JoinHandle<()>>,
 }
@@ -147,23 +146,27 @@ impl EngineService {
 
         let kb_hook =
             unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) }.ok();
-        let mouse_hook =
-            unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse_proc), None, 0) }.ok();
 
-        let mut event_hooks = Vec::with_capacity(1);
-        let h = unsafe {
-            SetWinEventHook(
-                EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_FOREGROUND,
-                None,
-                Some(win_event_proc),
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-        if !h.0.is_null() {
-            event_hooks.push(h);
+        let mut event_hooks = Vec::with_capacity(3);
+        for (ev_min, ev_max) in [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART),
+            (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
+        ] {
+            let h = unsafe {
+                SetWinEventHook(
+                    ev_min,
+                    ev_max,
+                    None,
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            if !h.0.is_null() {
+                event_hooks.push(h);
+            }
         }
 
         let hook_ok = kb_hook.is_some();
@@ -179,7 +182,6 @@ impl EngineService {
         Self {
             shared,
             kb_hook,
-            mouse_hook,
             event_hooks,
             worker: Some(worker),
         }
@@ -210,11 +212,6 @@ impl Drop for EngineService {
                 let _ = UnhookWindowsHookEx(h);
             }
         }
-        if let Some(m) = self.mouse_hook.take() {
-            unsafe {
-                let _ = UnhookWindowsHookEx(m);
-            }
-        }
         for hw in self.event_hooks.drain(..) {
             unsafe {
                 let _ = UnhookWinEvent(hw);
@@ -230,23 +227,9 @@ impl Drop for EngineService {
     }
 }
 
-unsafe extern "system" fn ll_mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let msg = wp.0 as u32;
-        if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
-            if let Ok(guard) = GLOBAL_SHARED.try_lock() {
-                if let Some(ref shared) = *guard {
-                    let _ = shared.cmd_tx.send(WorkerCmd::ResetWord);
-                }
-            }
-        }
-    }
-    CallNextHookEx(None, code, wp, lp)
-}
-
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     hwnd: HWND,
     _id_object: i32,
     _id_child: i32,
@@ -264,7 +247,7 @@ unsafe extern "system" fn win_event_proc(
         return;
     };
     let prev = shared.last_fg_hwnd.swap(raw, Ordering::Relaxed);
-    if prev != raw {
+    if event == EVENT_SYSTEM_CAPTURESTART || event == EVENT_OBJECT_FOCUS || prev != raw {
         let _ = shared.cmd_tx.send(WorkerCmd::ResetWord);
     }
 }

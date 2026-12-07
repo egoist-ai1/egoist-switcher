@@ -104,6 +104,10 @@ impl D2DContext {
         })
     }
 
+    pub fn display_font(&self) -> &'static str {
+        "Segoe UI Variable Display"
+    }
+
     pub fn ui_font(&self) -> &'static str {
         "Segoe UI Variable Text"
     }
@@ -220,6 +224,23 @@ impl Surface {
         let w = width.max(1);
         let h = height.max(1);
         let hdc = unsafe { CreateCompatibleDC(None) };
+        if hdc.0.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
+        struct DcCleanup(HDC, Option<(HGDIOBJ, HBITMAP)>);
+        impl Drop for DcCleanup {
+            fn drop(&mut self) {
+                unsafe {
+                    if let Some((old, bmp)) = self.1 {
+                        let _ = SelectObject(self.0, old);
+                        let _ = DeleteObject(bmp.into());
+                    }
+                    let _ = DeleteDC(self.0);
+                }
+            }
+        }
+        let mut cleanup = DcCleanup(hdc, None);
+
         let bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -235,6 +256,7 @@ impl Surface {
         let mut bits_ptr: *mut c_void = std::ptr::null_mut();
         let bitmap = unsafe { CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) }?;
         let old_obj = unsafe { SelectObject(hdc, bitmap.into()) };
+        cleanup.1 = Some((old_obj, bitmap));
         unsafe {
             std::ptr::write_bytes(bits_ptr.cast::<u8>(), 0, (w as usize) * (h as usize) * 4);
         }
@@ -255,6 +277,7 @@ impl Surface {
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             rt.SetTextAntialiasMode(text_aa);
         }
+        std::mem::forget(cleanup);
         Ok(Self {
             hdc,
             bitmap,

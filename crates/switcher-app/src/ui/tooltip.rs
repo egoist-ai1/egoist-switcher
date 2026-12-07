@@ -1,7 +1,7 @@
 //! Компактная минималистичная всплывающая подсказка в стиле Egoist Battery без лишних рамок и неона.
 
 use crate::ui::d2d::{D2DContext, Surface, TextAlign, Weight};
-use crate::ui::theme::{BG_SURFACE, TEXT_MUTED, TEXT_PRIMARY};
+use crate::ui::theme::{BG_GLASS_TINT, BG_SURFACE, TEXT_MUTED, TEXT_PRIMARY};
 use crate::ui::{apply_win11_card_chrome, monitor_work_area};
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -29,6 +29,7 @@ struct TooltipState {
     config: SwitcherConfig,
     status: HookStatus,
     dpi: u32,
+    acrylic: bool,
 }
 
 pub struct TooltipWindow {
@@ -58,6 +59,7 @@ impl TooltipWindow {
             config: SwitcherConfig::default(),
             status: HookStatus::default(),
             dpi: dpi.max(96),
+            acrylic: false,
         }));
 
         let hwnd = unsafe {
@@ -76,7 +78,7 @@ impl TooltipWindow {
                 Some(std::ptr::from_mut(&mut *state).cast::<c_void>()),
             )
         }?;
-        apply_win11_card_chrome(hwnd);
+        state.borrow_mut().acrylic = apply_win11_card_chrome(hwnd);
         Ok(Self { hwnd, state })
     }
 
@@ -86,7 +88,7 @@ impl TooltipWindow {
             st.config = config.clone();
             st.status = status.clone();
             st.dpi = dpi.max(96);
-            (px(244.0, st.dpi).round() as i32, px(52.0, st.dpi).round() as i32)
+            (px(268.0, st.dpi).round() as i32, px(58.0, st.dpi).round() as i32)
         };
         let work = monitor_work_area(anchor);
         let margin = (12 * dpi as i32) / 96;
@@ -134,22 +136,27 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
     let h = (cr.bottom - cr.top).max(1);
     let dpi = st.dpi;
 
-    if let Ok(surf) = Surface::new_opaque(&st.d2d, w, h) {
-        surf.begin(BG_SURFACE);
-        let pad_x = px(12.0, dpi);
-        let pad_y = px(9.0, dpi);
+    let surf_res = if st.acrylic {
+        Surface::new_transparent(&st.d2d, w, h)
+    } else {
+        Surface::new_opaque(&st.d2d, w, h)
+    };
+    if let Ok(surf) = surf_res {
+        surf.begin(if st.acrylic { BG_GLASS_TINT } else { BG_SURFACE });
+        let pad_x = px(14.0, dpi);
+        let pad_y = px(11.0, dpi);
         let ui = st.d2d.ui_font();
-        let fmt_name = st.d2d.text_format(ui, px(12.0, dpi), Weight::SemiBold, TextAlign::Left).ok();
-        let fmt_val = st.d2d.text_format(ui, px(12.0, dpi), Weight::SemiBold, TextAlign::Right).ok();
-        let fmt_sub = st.d2d.text_format(ui, px(10.5, dpi), Weight::Regular, TextAlign::Left).ok();
+        let fmt_name = st.d2d.text_format(ui, px(13.0, dpi), Weight::Medium, TextAlign::Left).ok();
+        let fmt_val = st.d2d.text_format(ui, px(12.5, dpi), Weight::SemiBold, TextAlign::Right).ok();
+        let fmt_sub = st.d2d.text_format(ui, px(11.5, dpi), Weight::Regular, TextAlign::Left).ok();
 
         let active = st.config.enabled && st.status.hook_active;
-        let icon_sz = px(14.0, dpi);
+        let icon_sz = px(15.0, dpi);
         let icon_rect = D2D_RECT_F {
             left: pad_x,
-            top: pad_y + px(2.0, dpi),
+            top: pad_y + px(2.5, dpi),
             right: pad_x + icon_sz,
-            bottom: pad_y + px(2.0, dpi) + icon_sz,
+            bottom: pad_y + px(2.5, dpi) + icon_sz,
         };
         surf.draw_switch_icon(
             icon_rect,
@@ -158,16 +165,16 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
             !active,
         );
 
-        let right_w = px(72.0, dpi);
+        let right_w = px(78.0, dpi);
         if let Some(ref fnm) = fmt_name {
             surf.draw_text(
                 "Egoist Switcher",
                 fnm,
                 D2D_RECT_F {
-                    left: icon_rect.right + px(8.0, dpi),
+                    left: icon_rect.right + px(9.0, dpi),
                     top: pad_y,
                     right: w as f32 - pad_x - right_w - px(6.0, dpi),
-                    bottom: pad_y + px(18.0, dpi),
+                    bottom: pad_y + px(20.0, dpi),
                 },
                 TEXT_PRIMARY,
             );
@@ -186,7 +193,7 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
                     left: w as f32 - pad_x - right_w,
                     top: pad_y,
                     right: w as f32 - pad_x,
-                    bottom: pad_y + px(18.0, dpi),
+                    bottom: pad_y + px(20.0, dpi),
                 },
                 if active { TEXT_PRIMARY } else { TEXT_MUTED },
             );
@@ -201,10 +208,10 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
                 &sub,
                 fs,
                 D2D_RECT_F {
-                    left: icon_rect.right + px(8.0, dpi),
-                    top: pad_y + px(18.0, dpi),
+                    left: icon_rect.right + px(9.0, dpi),
+                    top: pad_y + px(20.0, dpi),
                     right: w as f32 - pad_x,
-                    bottom: pad_y + px(34.0, dpi),
+                    bottom: pad_y + px(38.0, dpi),
                 },
                 TEXT_MUTED,
             );

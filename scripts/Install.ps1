@@ -61,7 +61,7 @@ if (-not (Test-Path -LiteralPath $uninstallKey)) {
     New-Item -Path $uninstallKey -Force | Out-Null
 }
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayName' -Value 'Egoist Switcher'
-Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.3.1'
+Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.4.0'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'Publisher' -Value 'Egoist AI'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'InstallLocation' -Value $installDir
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayIcon' -Value $installedExe

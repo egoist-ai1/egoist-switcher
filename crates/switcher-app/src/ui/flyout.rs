@@ -2,10 +2,10 @@
 
 use crate::ui::d2d::{D2DContext, Surface, TextAlign, Weight};
 use crate::ui::theme::{
-    rgba, BG_CHIP, BG_HOVER, BG_SURFACE, DIVIDER, LIME, LIME_SOFT, RED, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    rgba, BG_CHIP, BG_GLASS_TINT, BG_HOVER, BG_SURFACE, DIVIDER, LIME, LIME_SOFT, RED, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 };
-use crate::ui::{apply_win11_card_chrome, monitor_work_area};
+use crate::ui::{apply_win11_card_chrome, monitor_work_area, trim_working_set};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -60,6 +60,7 @@ struct FlyoutState {
     status: HookStatus,
     autostart_on: bool,
     dpi: u32,
+    acrylic: bool,
     hover_idx: Option<usize>,
     zones: Vec<HitZone>,
     last_closed_at: Option<Instant>,
@@ -101,6 +102,7 @@ impl FlyoutWindow {
             status: HookStatus::default(),
             autostart_on: false,
             dpi: dpi.max(96),
+            acrylic: false,
             hover_idx: None,
             zones: Vec::new(),
             last_closed_at: None,
@@ -123,7 +125,7 @@ impl FlyoutWindow {
                 Some(std::ptr::from_mut(&mut *state).cast::<c_void>()),
             )
         }?;
-        apply_win11_card_chrome(hwnd);
+        state.borrow_mut().acrylic = apply_win11_card_chrome(hwnd);
         Ok(Self { hwnd, state })
     }
 
@@ -153,7 +155,7 @@ impl FlyoutWindow {
             st.autostart_on = autostart_on;
             st.dpi = dpi.max(96);
             st.hover_idx = None;
-            (px(296.0, st.dpi).round() as i32, px(260.0, st.dpi).round() as i32)
+            (px(316.0, st.dpi).round() as i32, px(280.0, st.dpi).round() as i32)
         };
         let work = monitor_work_area(anchor);
         let margin = (12 * dpi as i32) / 96;
@@ -194,6 +196,7 @@ impl FlyoutWindow {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.state.borrow_mut().last_closed_at = Some(Instant::now());
+        trim_working_set();
     }
 
     pub fn take_actions(&self) -> Vec<FlyoutAction> {
@@ -240,22 +243,28 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
     let dpi = st.dpi;
     st.zones.clear();
 
-    if let Ok(surf) = Surface::new_opaque(&st.d2d, w, h) {
-        surf.begin(BG_SURFACE);
+    let surf_res = if st.acrylic {
+        Surface::new_transparent(&st.d2d, w, h)
+    } else {
+        Surface::new_opaque(&st.d2d, w, h)
+    };
+    if let Ok(surf) = surf_res {
+        surf.begin(if st.acrylic { BG_GLASS_TINT } else { BG_SURFACE });
 
-        let pad_x = px(14.0, dpi);
-        let pad_y = px(12.0, dpi);
+        let pad_x = px(16.0, dpi);
+        let pad_y = px(14.0, dpi);
+        let disp = st.d2d.display_font();
         let ui = st.d2d.ui_font();
 
-        let fmt_title = st.d2d.text_format(ui, px(12.0, dpi), Weight::SemiBold, TextAlign::Left).ok();
-        let fmt_count = st.d2d.text_format(ui, px(11.0, dpi), Weight::Regular, TextAlign::Right).ok();
-        let fmt_row_lbl = st.d2d.text_format(ui, px(12.0, dpi), Weight::Regular, TextAlign::Left).ok();
-        let fmt_row_val = st.d2d.text_format(ui, px(11.5, dpi), Weight::SemiBold, TextAlign::Right).ok();
-        let fmt_muted = st.d2d.text_format(ui, px(10.5, dpi), Weight::Regular, TextAlign::Left).ok();
-        let fmt_btn = st.d2d.text_format(ui, px(11.0, dpi), Weight::Medium, TextAlign::Center).ok();
+        let fmt_title = st.d2d.text_format(disp, px(13.5, dpi), Weight::SemiBold, TextAlign::Left).ok();
+        let fmt_count = st.d2d.text_format(ui, px(11.5, dpi), Weight::Regular, TextAlign::Right).ok();
+        let fmt_row_lbl = st.d2d.text_format(ui, px(13.0, dpi), Weight::Regular, TextAlign::Left).ok();
+        let fmt_row_val = st.d2d.text_format(ui, px(12.5, dpi), Weight::SemiBold, TextAlign::Right).ok();
+        let fmt_muted = st.d2d.text_format(ui, px(11.5, dpi), Weight::Regular, TextAlign::Left).ok();
+        let fmt_btn = st.d2d.text_format(ui, px(12.0, dpi), Weight::Medium, TextAlign::Center).ok();
 
-        // Шапка (1-в-1 с Egoist Battery: название слева + спокойный табличный счётчик справа)
-        let header_h = px(26.0, dpi);
+        // Шапка (единая с Egoist Battery и Display)
+        let header_h = px(28.0, dpi);
         if let Some(ref ft) = fmt_title {
             surf.draw_text(
                 "Egoist Switcher",
@@ -351,8 +360,8 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
         paint_divider(&surf, pad_x, w, div2);
 
         // 4 строки настроек в 1 клик (спокойный контраст + аккуратная точка активности)
-        let mut y = div2 + px(6.0, dpi);
-        let row_h = px(28.0, dpi);
+        let mut y = div2 + px(8.0, dpi);
+        let row_h = px(30.0, dpi);
         let rows = [
             ("Режим", st.config.auto_mode.label_ru(), None, FlyoutAction::CycleAutoMode),
             ("Клавиша", st.config.hotkey_mode.label_ru(), None, FlyoutAction::CycleHotkey),
@@ -380,7 +389,7 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             let r_idx = st.zones.len();
             st.zones.push(HitZone { rect: row_rect, action: act });
             if st.hover_idx == Some(r_idx) {
-                surf.fill_rounded_rect(row_rect, px(6.0, dpi), BG_HOVER);
+                surf.fill_rounded_rect(row_rect, px(8.0, dpi), BG_HOVER);
             }
             if let Some(ref fl) = fmt_row_lbl {
                 surf.draw_text(
@@ -426,8 +435,8 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             y += row_h + px(2.0, dpi);
         }
 
-        // Нижняя 3-кнопочная строка действий (1-в-1 с Egoist Battery)
-        let btn_h = px(28.0, dpi);
+        // Нижняя 3-кнопочная строка действий (1-в-1 с Egoist Battery и Display)
+        let btn_h = px(30.0, dpi);
         let footer_div = h as f32 - pad_y - btn_h - px(7.0, dpi);
         paint_divider(&surf, pad_x, w, footer_div);
 
@@ -491,7 +500,7 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                 rgba(0, 0, 0, 0.0)
             };
             if bg.a > 0.0 {
-                surf.fill_rounded_rect(rect, px(6.0, dpi), bg);
+                surf.fill_rounded_rect(rect, px(8.0, dpi), bg);
             }
             if pill_active {
                 surf.fill_ellipse(
@@ -562,6 +571,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 if let Some(cell) = ptr.as_ref() {
                     cell.borrow_mut().last_closed_at = Some(Instant::now());
                 }
+                trim_working_set();
             }
             LRESULT(0)
         }
@@ -571,6 +581,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 if let Some(cell) = ptr.as_ref() {
                     cell.borrow_mut().last_closed_at = Some(Instant::now());
                 }
+                trim_working_set();
                 return LRESULT(0);
             }
             DefWindowProcW(hwnd, msg, wp, lp)
