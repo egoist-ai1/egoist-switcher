@@ -5,7 +5,7 @@ use crate::context::{query_active_hkl, query_foreground, switch_window_layout};
 use crate::logging::log_line;
 use crate::replacer::{replace_selected_text, replace_typed_word, EGOIST_SYNTH_TAG};
 use crate::spellcheck::WindowsSpellOracle;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,9 +20,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_OBJECT_FOCUS,
-    EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL,
-    WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HHOOK,
+    KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP,
 };
 
 const DOUBLE_SHIFT_MAX_MS: u64 = 380;
@@ -96,7 +96,7 @@ struct HookShared {
     hotkey_down_seen: AtomicBool,
     shift_solo_armed: AtomicBool,
     shift_other_key_pressed: AtomicBool,
-    last_shift_tap_ms: Mutex<Option<u64>>,
+    last_shift_tap_ms: AtomicU64,
     last_fg_hwnd: AtomicUsize,
     started_at: Instant,
     on_state_change: Arc<dyn Fn() + Send + Sync>,
@@ -130,7 +130,7 @@ impl EngineService {
             hotkey_down_seen: AtomicBool::new(false),
             shift_solo_armed: AtomicBool::new(false),
             shift_other_key_pressed: AtomicBool::new(false),
-            last_shift_tap_ms: Mutex::new(None),
+            last_shift_tap_ms: AtomicU64::new(0),
             last_fg_hwnd: AtomicUsize::new(0),
             started_at: Instant::now(),
             on_state_change,
@@ -147,26 +147,20 @@ impl EngineService {
         let kb_hook =
             unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) }.ok();
 
-        let mut event_hooks = Vec::with_capacity(3);
-        for (ev_min, ev_max) in [
-            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART),
-            (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
-        ] {
-            let h = unsafe {
-                SetWinEventHook(
-                    ev_min,
-                    ev_max,
-                    None,
-                    Some(win_event_proc),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT,
-                )
-            };
-            if !h.0.is_null() {
-                event_hooks.push(h);
-            }
+        let mut event_hooks = Vec::with_capacity(1);
+        let fg_hook = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(win_event_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if !fg_hook.0.is_null() {
+            event_hooks.push(fg_hook);
         }
 
         let hook_ok = kb_hook.is_some();
@@ -194,6 +188,16 @@ impl EngineService {
             .store(encode_hotkey_mode(next.hotkey_mode), Ordering::Relaxed);
         let _ = self.shared.cmd_tx.send(WorkerCmd::UpdateConfig(Arc::new(next)));
         (self.shared.on_state_change)();
+    }
+
+    pub fn reset_state(&self) {
+        self.shared.hotkey_down_seen.store(false, Ordering::Relaxed);
+        self.shared.shift_solo_armed.store(false, Ordering::Relaxed);
+        self.shared
+            .shift_other_key_pressed
+            .store(false, Ordering::Relaxed);
+        self.shared.last_shift_tap_ms.store(0, Ordering::Relaxed);
+        let _ = self.shared.cmd_tx.send(WorkerCmd::ResetWord);
     }
 
     pub fn status(&self) -> HookStatus {
@@ -229,7 +233,7 @@ impl Drop for EngineService {
 
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
-    event: u32,
+    _event: u32,
     hwnd: HWND,
     _id_object: i32,
     _id_child: i32,
@@ -247,7 +251,7 @@ unsafe extern "system" fn win_event_proc(
         return;
     };
     let prev = shared.last_fg_hwnd.swap(raw, Ordering::Relaxed);
-    if event == EVENT_SYSTEM_CAPTURESTART || event == EVENT_OBJECT_FOCUS || prev != raw {
+    if prev != raw {
         let _ = shared.cmd_tx.send(WorkerCmd::ResetWord);
     }
 }
@@ -291,24 +295,19 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) ->
                 let was_armed = shared.shift_solo_armed.swap(false, Ordering::Relaxed);
                 let dirty = shared.shift_other_key_pressed.swap(false, Ordering::Relaxed);
                 if was_armed && !dirty {
-                    let now_ms = shared.started_at.elapsed().as_millis() as u64;
-                    if let Ok(mut prev) = shared.last_shift_tap_ms.lock() {
-                        if let Some(t) = prev.take() {
-                            if now_ms.saturating_sub(t) <= DOUBLE_SHIFT_MAX_MS {
-                                let _ = shared.cmd_tx.send(WorkerCmd::ManualHotkey);
-                                return CallNextHookEx(None, code, wp, lp);
-                            }
-                        }
-                        *prev = Some(now_ms);
+                    let now_ms = (shared.started_at.elapsed().as_millis() as u64).max(1);
+                    let prev = shared.last_shift_tap_ms.swap(0, Ordering::Relaxed);
+                    if prev != 0 && now_ms.saturating_sub(prev) <= DOUBLE_SHIFT_MAX_MS {
+                        let _ = shared.cmd_tx.send(WorkerCmd::ManualHotkey);
+                        return CallNextHookEx(None, code, wp, lp);
                     }
+                    shared.last_shift_tap_ms.store(now_ms, Ordering::Relaxed);
                 }
             }
             return CallNextHookEx(None, code, wp, lp);
         } else if is_down {
             shared.shift_other_key_pressed.store(true, Ordering::Relaxed);
-            if let Ok(mut prev) = shared.last_shift_tap_ms.try_lock() {
-                *prev = None;
-            }
+            shared.last_shift_tap_ms.store(0, Ordering::Relaxed);
         }
     }
 
@@ -503,7 +502,7 @@ fn run_worker(
                             })
                             .is_some();
                     if !allowed {
-                        let _ = tracker.handle(InputEvent::IdleTick, &cfg, &oracle, now_ms);
+                        let _ = tracker.handle(InputEvent::ResetWord, &cfg, &oracle, now_ms);
                     }
                     continue;
                 }
@@ -681,7 +680,7 @@ fn run_worker(
                     }
                     KeyOutcome::Nothing => {
                         if replace_selected_text(&ctx).is_some() {
-                            // Выделенный текст успешно перекодирован
+                            sync_status(&shared, &tracker);
                         } else {
                             let next = match ctx.lang {
                                 Some(LayoutLang::Ru) => LayoutLang::En,

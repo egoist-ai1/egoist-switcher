@@ -2,7 +2,7 @@
 
 ## Условия среды владельца
 - **ОС:** Windows 11 с включённым автоскрытием панели задач (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3`, байт `8 = 3`).
-- **Установленный бинарник:** `C:\Users\Egoist\AppData\Local\Programs\EgoistSwitcher\EgoistSwitcher.exe`
+- **Установленный бинарник:** `%LOCALAPPDATA%\Programs\EgoistSwitcher\EgoistSwitcher.exe`
 - **Версия CLI (`--version`):** `Egoist Switcher 1.1.0`
 - **Активный процесс (`SessionId=1`):** `PID 26840`, `PrivateMB = 6.09–6.34 MB`.
 - **Системные словари:** `Windows ISpellChecker` (`en-US=true`, `ru-RU=true`, прогрев при старте рабочего потока).

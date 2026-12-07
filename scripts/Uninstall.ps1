@@ -20,7 +20,7 @@ Get-Process -Name EgoistSwitcher | Where-Object { $_.Path -eq $installedExe } | 
 
 Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EgoistSwitcher'
 Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' -Name 'EgoistSwitcher'
-Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EgoistSwitcher' -Recurse -Force
+Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EgoistSwitcher' -Recurse -Force
 Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Egoist Switcher') -Recurse -Force
 Remove-Item -LiteralPath $installDir -Recurse -Force
 

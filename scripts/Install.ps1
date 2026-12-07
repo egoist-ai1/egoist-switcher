@@ -13,9 +13,6 @@ if (-not (Test-Path -LiteralPath $BinaryPath)) {
     throw "Не найден бинарник: $BinaryPath. Сначала выполните 'cargo build --release --workspace'."
 }
 
-# Мягко останавливаем старый LangSwitcher, чтобы два хука клавиатуры не конфликтовали за Pause/Break.
-Get-Process -Name LangSwitcher -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
 $installDir = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\EgoistSwitcher'))
 $installedExe = Join-Path $installDir 'EgoistSwitcher.exe'
 
@@ -41,14 +38,12 @@ if (Test-Path -LiteralPath $licenseSrc) {
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -Destination (Join-Path $installDir 'Uninstall.ps1') -Force
 
-# Автозапуск Egoist Switcher и отключение конкурирующего автозапуска старого Lang Switcher
+# Автозапуск Egoist Switcher
 $runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if (-not (Test-Path -LiteralPath $runPath)) {
     New-Item -Path $runPath -Force | Out-Null
 }
 Set-ItemProperty -LiteralPath $runPath -Name 'EgoistSwitcher' -Value ('"' + $installedExe + '"')
-Remove-ItemProperty -LiteralPath $runPath -Name 'LangSwitcher' -ErrorAction SilentlyContinue
-Remove-ItemProperty -LiteralPath $runPath -Name 'Lang Switcher' -ErrorAction SilentlyContinue
 
 $approvedPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 if (Test-Path -LiteralPath $approvedPath) {
@@ -61,7 +56,7 @@ if (-not (Test-Path -LiteralPath $uninstallKey)) {
     New-Item -Path $uninstallKey -Force | Out-Null
 }
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayName' -Value 'Egoist Switcher'
-Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.4.0'
+Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.4.1'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'Publisher' -Value 'Egoist AI'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'InstallLocation' -Value $installDir
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayIcon' -Value $installedExe

@@ -35,18 +35,16 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW,
-    GetCursorPos, GetMessageW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetTimer, SetWindowLongPtrW,
-    TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, HICON, ICON_BIG, ICON_SMALL, MSG, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_RBUTTONUP, WM_SETICON, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW,
+    GetCursorPos, GetMessageW, GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SendMessageW, SetWindowLongPtrW, TranslateMessage, CREATESTRUCTW,
+    GWLP_USERDATA, HICON, ICON_BIG, ICON_SMALL, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_POWERBROADCAST, WM_RBUTTONUP,
+    WM_SETICON, WM_SETTINGCHANGE, WNDCLASSEXW,
 };
 
 const WM_STATE_REFRESH: u32 = WM_APP + 1;
 const WM_FLYOUT_ACTION: u32 = WM_APP + 2;
 const WM_TRAY_CALLBACK: u32 = WM_APP + 3;
-
-const TIMER_TRIM_RAM_ID: usize = 1;
 
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
@@ -188,7 +186,9 @@ impl AppState {
         let light_taskbar = switcher_win::context::is_light_taskbar();
         self.tray.sync(&self.d2d, active, light_taskbar);
         if let Some(ref flyout) = self.flyout {
-            flyout.update_data(&self.config, &status, autostart::is_enabled());
+            if flyout.is_visible() {
+                flyout.update_data(&self.config, &status, autostart::is_enabled());
+            }
         }
     }
 
@@ -425,9 +425,6 @@ fn main() {
         st.sync_ui();
     }
 
-    unsafe {
-        SetTimer(Some(hwnd), TIMER_TRIM_RAM_ID, 60_000, None);
-    }
     trim_working_set();
 
     log_line(&format!("Egoist Switcher v{} запущен", env!("CARGO_PKG_VERSION")));
@@ -439,7 +436,6 @@ fn main() {
     }
 
     unsafe {
-        let _ = KillTimer(Some(hwnd), TIMER_TRIM_RAM_ID);
         drop(Box::from_raw(state_ptr));
         CoUninitialize();
     }
@@ -503,11 +499,14 @@ unsafe extern "system" fn host_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             cell.borrow_mut().sync_ui();
             LRESULT(0)
         }
-        WM_TIMER => {
-            if wp.0 == TIMER_TRIM_RAM_ID {
-                trim_working_set();
+        WM_POWERBROADCAST => {
+            let ev = wp.0 as u32;
+            if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
+                if let Some(ref engine) = cell.borrow().engine {
+                    engine.reset_state();
+                }
             }
-            LRESULT(0)
+            LRESULT(1)
         }
         WM_CLOSE => {
             let _ = DestroyWindow(hwnd);

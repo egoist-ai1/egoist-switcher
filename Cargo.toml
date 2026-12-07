@@ -7,10 +7,11 @@ members = [
 ]
 
 [workspace.package]
-version = "1.4.0"
+version = "1.4.1"
 edition = "2021"
 license = "MIT"
 authors = ["Egoist AI"]
+repository = "https://github.com/egoist-ai1/egoist-switcher"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

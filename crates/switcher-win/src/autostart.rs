@@ -133,7 +133,8 @@ pub fn set_enabled(enable: bool) -> bool {
     let _guard = RegKeyGuard(key);
 
     if !enable {
-        return unsafe { RegDeleteValueW(key, VALUE_NAME) }.is_ok();
+        let del = unsafe { RegDeleteValueW(key, VALUE_NAME) };
+        return del.is_ok() || del == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     }
 
     let Ok(exe) = std::env::current_exe() else {

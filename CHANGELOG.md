@@ -1,5 +1,18 @@
 # История изменений
 
+## [1.4.1] - 2026-12-07
+
+Аудит безопасности, стабильности и оптимизации горячего пути:
+- **Исправлен критичный баг `IdleTick` в `hook.rs`:** когда ввод запрещён (поле пароля, исключённый процесс или полноэкранная игра), пауза ввода теперь вызывает `ResetWord` вместо `IdleTick` — исключено попадание паролей в `last_summary`, ложный инкремент счётчика и ложное взведение `auto_undo`.
+- **Чистый событийный хук без блокировок:** убраны паразитные `EVENT_OBJECT_FOCUS` и `EVENT_SYSTEM_CAPTURESTART` (оставлен только `EVENT_SYSTEM_FOREGROUND`), `last_shift_tap_ms` переведён с `Mutex` на `AtomicU64`, добавлен `EngineService::reset_state()` при выходе из сна (`WM_POWERBROADCAST`), синхронизируется статус после `replace_selected_text`.
+- **Графика и ресурсы:** RAII `DcCleanup`, переиспользуемая кисть `ID2D1SolidColorBrush` в `Surface`, ленивое чтение `autostart::is_enabled()` только при видимом меню, убран 60-секундный принудительный page-out.
+- **Установщик и автозапуск:** исправлена ошибка `Uninstall.ps1` при удалении ветки реестра `Uninstall`, `autostart::set_enabled(false)` считает отсутствующий ключ успехом, очищен `Install.ps1`.
+
+## [1.4.0] - 2026-12-07
+
+- **Единый полупрозрачный стиль Win11 Acrylic:** `DWMSBT_TRANSIENTWINDOW` + `DwmExtendFrameIntoClientArea(-1)` + системная типографика `Segoe UI Variable Text/Display`.
+- **Оптимизация хуков:** удалён 1000 Гц `WH_MOUSE_LL`, добавлен `trim_working_set()` при закрытии меню.
+
 ## [1.3.1] - 2026-12-07
 
 Исправление установщика:

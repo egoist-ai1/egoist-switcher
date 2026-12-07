@@ -1,7 +1,7 @@
 # Живая проверка Egoist Switcher v1.3.0 (2026-12-06)
 
 ## Среда и ресурсы
-- **Установленный бинарник:** `C:\Users\Egoist\AppData\Local\Programs\EgoistSwitcher\EgoistSwitcher.exe`
+- **Установленный бинарник:** `%LOCALAPPDATA%\Programs\EgoistSwitcher\EgoistSwitcher.exe`
 - **Версия CLI (`--version`):** `Egoist Switcher 1.3.0`
 - **Активный процесс (`SessionId=1`):** `PID 8580`, `PrivateMB = 5.66–5.89 MB`.
 - **Системные словари:** `Windows ISpellChecker` (`en-US=true`, `ru-RU=true`).

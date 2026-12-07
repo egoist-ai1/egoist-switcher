@@ -202,6 +202,7 @@ pub struct Surface {
     bitmap: HBITMAP,
     old_obj: HGDIOBJ,
     rt: ID2D1DCRenderTarget,
+    brush: ID2D1SolidColorBrush,
     round_stroke: Option<ID2D1StrokeStyle>,
 }
 
@@ -228,6 +229,17 @@ impl Surface {
             return Err(windows::core::Error::from_thread());
         }
         struct DcCleanup(HDC, Option<(HGDIOBJ, HBITMAP)>);
+        impl DcCleanup {
+            fn new(hdc: HDC) -> Self {
+                Self(hdc, None)
+            }
+            fn attach_bitmap(&mut self, old: HGDIOBJ, bmp: HBITMAP) {
+                self.1 = Some((old, bmp));
+            }
+            fn disarm(self) {
+                std::mem::forget(self);
+            }
+        }
         impl Drop for DcCleanup {
             fn drop(&mut self) {
                 unsafe {
@@ -239,7 +251,7 @@ impl Surface {
                 }
             }
         }
-        let mut cleanup = DcCleanup(hdc, None);
+        let mut cleanup = DcCleanup::new(hdc);
 
         let bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -256,7 +268,7 @@ impl Surface {
         let mut bits_ptr: *mut c_void = std::ptr::null_mut();
         let bitmap = unsafe { CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) }?;
         let old_obj = unsafe { SelectObject(hdc, bitmap.into()) };
-        cleanup.1 = Some((old_obj, bitmap));
+        cleanup.attach_bitmap(old_obj, bitmap);
         unsafe {
             std::ptr::write_bytes(bits_ptr.cast::<u8>(), 0, (w as usize) * (h as usize) * 4);
         }
@@ -277,12 +289,15 @@ impl Surface {
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             rt.SetTextAntialiasMode(text_aa);
         }
-        std::mem::forget(cleanup);
+        let init_color = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        let brush = unsafe { rt.CreateSolidColorBrush(&init_color, None) }?;
+        cleanup.disarm();
         Ok(Self {
             hdc,
             bitmap,
             old_obj,
             rt,
+            brush,
             round_stroke: ctx.round_stroke.clone(),
         })
     }
@@ -301,62 +316,59 @@ impl Surface {
         }
     }
 
-    fn brush(&self, color: D2D1_COLOR_F) -> windows::core::Result<ID2D1SolidColorBrush> {
-        unsafe { self.rt.CreateSolidColorBrush(&color, None) }
+    fn set_brush(&self, color: D2D1_COLOR_F) -> &ID2D1SolidColorBrush {
+        unsafe {
+            self.brush.SetColor(&color);
+        }
+        &self.brush
     }
 
     pub fn fill_rounded_rect(&self, rect: D2D_RECT_F, radius: f32, color: D2D1_COLOR_F) {
-        if let Ok(br) = self.brush(color) {
-            let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
-            unsafe { self.rt.FillRoundedRectangle(&rr, &br) };
-        }
+        let br = self.set_brush(color);
+        let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+        unsafe { self.rt.FillRoundedRectangle(&rr, br) };
     }
 
     pub fn stroke_rounded_rect(&self, rect: D2D_RECT_F, radius: f32, color: D2D1_COLOR_F, width: f32) {
-        if let Ok(br) = self.brush(color) {
-            let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
-            unsafe { self.rt.DrawRoundedRectangle(&rr, &br, width, None) };
-        }
+        let br = self.set_brush(color);
+        let rr = D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius };
+        unsafe { self.rt.DrawRoundedRectangle(&rr, br, width, None) };
     }
 
     pub fn fill_rect(&self, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
-        if let Ok(br) = self.brush(color) {
-            unsafe { self.rt.FillRectangle(&rect, &br) };
-        }
+        let br = self.set_brush(color);
+        unsafe { self.rt.FillRectangle(&rect, br) };
     }
 
     pub fn draw_line(&self, p0: Vector2, p1: Vector2, color: D2D1_COLOR_F, width: f32) {
-        if let Ok(br) = self.brush(color) {
-            unsafe { self.rt.DrawLine(p0, p1, &br, width, self.round_stroke.as_ref()) };
-        }
+        let br = self.set_brush(color);
+        unsafe { self.rt.DrawLine(p0, p1, br, width, self.round_stroke.as_ref()) };
     }
 
     pub fn fill_ellipse(&self, center: Vector2, rx: f32, ry: f32, color: D2D1_COLOR_F) {
-        if let Ok(br) = self.brush(color) {
-            let ell = D2D1_ELLIPSE { point: center, radiusX: rx, radiusY: ry };
-            unsafe { self.rt.FillEllipse(&ell, &br) };
-        }
+        let br = self.set_brush(color);
+        let ell = D2D1_ELLIPSE { point: center, radiusX: rx, radiusY: ry };
+        unsafe { self.rt.FillEllipse(&ell, br) };
     }
 
     pub fn draw_text(&self, text: &str, fmt: &IDWriteTextFormat, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
-        if let Ok(br) = self.brush(color) {
-            let snapped = D2D_RECT_F {
-                left: rect.left.round(),
-                top: rect.top.round(),
-                right: rect.right.round(),
-                bottom: rect.bottom.round(),
-            };
-            let wide: Vec<u16> = text.encode_utf16().collect();
-            unsafe {
-                self.rt.DrawText(
-                    &wide,
-                    fmt,
-                    &snapped,
-                    &br,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_GDI_NATURAL,
-                );
-            }
+        let br = self.set_brush(color);
+        let snapped = D2D_RECT_F {
+            left: rect.left.round(),
+            top: rect.top.round(),
+            right: rect.right.round(),
+            bottom: rect.bottom.round(),
+        };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            self.rt.DrawText(
+                &wide,
+                fmt,
+                &snapped,
+                br,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_GDI_NATURAL,
+            );
         }
     }
 
@@ -372,10 +384,9 @@ impl Surface {
             self.draw_text(text, fmt, rect, color);
             return;
         };
-        if let Ok(br) = self.brush(color) {
-            let origin = Vector2 { X: rect.left.round(), Y: rect.top.round() };
-            unsafe { self.rt.DrawTextLayout(origin, &layout, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
-        }
+        let br = self.set_brush(color);
+        let origin = Vector2 { X: rect.left.round(), Y: rect.top.round() };
+        unsafe { self.rt.DrawTextLayout(origin, &layout, br, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
     }
 
     /// Рисует чистую монохромную векторную иконку встречных стрелок раскладки (`⇄`) в границах `rect`.

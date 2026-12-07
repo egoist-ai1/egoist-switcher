@@ -1,6 +1,10 @@
 /target/
 /artifacts/
 /backups/
+reports/
+.env*
+auth.json
 *.pdb
+*.tmp
 *.log
 .DS_Store
