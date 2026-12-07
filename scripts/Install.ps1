@@ -43,7 +43,9 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -Destination (J
 
 # Автозапуск Egoist Switcher и отключение конкурирующего автозапуска старого Lang Switcher
 $runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-New-Item -Path $runPath -Force | Out-Null
+if (-not (Test-Path -LiteralPath $runPath)) {
+    New-Item -Path $runPath -Force | Out-Null
+}
 Set-ItemProperty -LiteralPath $runPath -Name 'EgoistSwitcher' -Value ('"' + $installedExe + '"')
 Remove-ItemProperty -LiteralPath $runPath -Name 'LangSwitcher' -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath $runPath -Name 'Lang Switcher' -ErrorAction SilentlyContinue
@@ -55,9 +57,11 @@ if (Test-Path -LiteralPath $approvedPath) {
 
 # Регистрация в Параметрах Windows -> Приложения
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EgoistSwitcher'
-New-Item -Path $uninstallKey -Force | Out-Null
+if (-not (Test-Path -LiteralPath $uninstallKey)) {
+    New-Item -Path $uninstallKey -Force | Out-Null
+}
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayName' -Value 'Egoist Switcher'
-Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.3.0'
+Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayVersion' -Value '1.3.1'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'Publisher' -Value 'Egoist AI'
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'InstallLocation' -Value $installDir
 Set-ItemProperty -LiteralPath $uninstallKey -Name 'DisplayIcon' -Value $installedExe
