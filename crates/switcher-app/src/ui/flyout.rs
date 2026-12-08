@@ -1,9 +1,10 @@
-//! Ультра-минималистичное всплывающее меню Egoist Switcher (в едином стиле с Egoist Battery).
+//! Тёмное стеклянное меню Egoist Switcher в стиле Egoist DS (Lagom),
+//! визуально и типографически унифицированное с Egoist Display и Egoist Battery.
 
 use crate::ui::d2d::{D2DContext, Surface, TextAlign, Weight};
 use crate::ui::theme::{
-    rgba, BG_CHIP, BG_GLASS_TINT, BG_HOVER, BG_SURFACE, DIVIDER, LIME, LIME_SOFT, RED, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    BG_GLASS_TINT, BG_HOVER, BG_SURFACE, DIVIDER, LINE, LINE_STRONG, RED, RED_SOFT, SUCCESS,
+    SURFACE_2, SURFACE_3, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{apply_win11_card_chrome, monitor_work_area, trim_working_set};
 use std::cell::RefCell;
@@ -15,7 +16,8 @@ use switcher_core::{clamp_popup_rect, format_replacements_ru, RectI, SizeI, Swit
 use switcher_win::HookStatus;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY,
 };
@@ -155,7 +157,7 @@ impl FlyoutWindow {
             st.autostart_on = autostart_on;
             st.dpi = dpi.max(96);
             st.hover_idx = None;
-            (px(316.0, st.dpi).round() as i32, px(280.0, st.dpi).round() as i32)
+            (px(320.0, st.dpi).round() as i32, px(280.0, st.dpi).round() as i32)
         };
         let work = monitor_work_area(anchor);
         let margin = (12 * dpi as i32) / 96;
@@ -220,6 +222,86 @@ fn contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
+fn inset_rect(r: D2D_RECT_F, d: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left + d,
+        top: r.top + d,
+        right: r.right - d,
+        bottom: r.bottom - d,
+    }
+}
+
+/// Рисует кнопку/чип Lagom с ровной 1px внутренней обводкой без выхода за границы.
+fn draw_outlined_surface(
+    surf: &Surface,
+    rect: D2D_RECT_F,
+    radius: f32,
+    fill: D2D1_COLOR_F,
+    border: Option<D2D1_COLOR_F>,
+) {
+    surf.fill_rounded_rect(rect, radius, fill);
+    if let Some(stroke) = border {
+        surf.stroke_rounded_rect(inset_rect(rect, 0.5), (radius - 0.5).max(1.0), stroke, 1.0);
+    }
+}
+
+struct DotLabel<'a> {
+    text: &'a str,
+    fmt: &'a IDWriteTextFormat,
+    text_color: D2D1_COLOR_F,
+    dot_color: Option<D2D1_COLOR_F>,
+}
+
+/// Рисует по центру кнопки аккуратную связку `● Текст` (или только `Текст`).
+fn draw_centered_dot_label(
+    d2d: &D2DContext,
+    surf: &Surface,
+    rect: D2D_RECT_F,
+    label: DotLabel<'_>,
+    dpi: u32,
+) {
+    let Some(dot) = label.dot_color else {
+        surf.draw_text_tabular(d2d, label.text, label.fmt, rect, label.text_color);
+        return;
+    };
+    let dot_r = px(2.5, dpi);
+    let dot_d = dot_r * 2.0;
+    let gap = px(6.0, dpi);
+    let pad = px(6.0, dpi);
+    let avail_w = (rect.right - rect.left - pad * 2.0).max(1.0);
+    let (tw, _) = d2d.measure_text_tabular(label.text, label.fmt);
+    let text_w = tw.ceil().min((avail_w - dot_d - gap).max(1.0));
+    let group_w = dot_d + gap + text_w;
+    let start_x = rect.left + pad + ((avail_w - group_w) * 0.5).max(0.0);
+    let cy = (rect.top + rect.bottom) * 0.5;
+
+    surf.fill_ellipse(
+        Vector2 {
+            X: start_x + dot_r,
+            Y: cy,
+        },
+        dot_r,
+        dot_r,
+        dot,
+    );
+    let text_left = start_x + dot_d + gap;
+    let text_right = (text_left + text_w + 2.0)
+        .min(rect.right - px(2.0, dpi))
+        .max(text_left + 1.0);
+    surf.draw_text_tabular(
+        d2d,
+        label.text,
+        label.fmt,
+        D2D_RECT_F {
+            left: text_left,
+            top: rect.top,
+            right: text_right,
+            bottom: rect.bottom,
+        },
+        label.text_color,
+    );
+}
+
 fn paint_divider(surf: &Surface, pad_x: f32, w: i32, y: f32) {
     let yy = y.round();
     surf.fill_rect(
@@ -256,14 +338,14 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
         let disp = st.d2d.display_font();
         let ui = st.d2d.ui_font();
 
-        let fmt_title = st.d2d.text_format(disp, px(13.5, dpi), Weight::SemiBold, TextAlign::Left).ok();
-        let fmt_count = st.d2d.text_format(ui, px(11.5, dpi), Weight::Regular, TextAlign::Right).ok();
+        let fmt_title = st.d2d.text_format(disp, px(14.5, dpi), Weight::SemiBold, TextAlign::Left).ok();
+        let fmt_count = st.d2d.text_format(ui, px(12.0, dpi), Weight::Regular, TextAlign::Right).ok();
         let fmt_row_lbl = st.d2d.text_format(ui, px(13.0, dpi), Weight::Regular, TextAlign::Left).ok();
-        let fmt_row_val = st.d2d.text_format(ui, px(12.5, dpi), Weight::SemiBold, TextAlign::Right).ok();
+        let fmt_row_val = st.d2d.text_format(ui, px(12.5, dpi), Weight::Medium, TextAlign::Right).ok();
         let fmt_muted = st.d2d.text_format(ui, px(11.5, dpi), Weight::Regular, TextAlign::Left).ok();
         let fmt_btn = st.d2d.text_format(ui, px(12.0, dpi), Weight::Medium, TextAlign::Center).ok();
 
-        // Шапка (единая с Egoist Battery и Display)
+        // Шапка (единая геометрия и типографика с Egoist Display и Battery)
         let header_h = px(28.0, dpi);
         if let Some(ref ft) = fmt_title {
             surf.draw_text(
@@ -272,7 +354,7 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                 D2D_RECT_F {
                     left: pad_x,
                     top: pad_y,
-                    right: pad_x + px(150.0, dpi),
+                    right: pad_x + px(154.0, dpi),
                     bottom: pad_y + header_h,
                 },
                 TEXT_PRIMARY,
@@ -303,9 +385,9 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
         if let Some((ref orig, ref repl)) = st.status.last_summary {
             let ign_btn = D2D_RECT_F {
                 left: w as f32 - pad_x - px(64.0, dpi),
-                top: info_top + px(2.0, dpi),
+                top: info_top + px(1.0, dpi),
                 right: w as f32 - pad_x,
-                bottom: info_top + info_h - px(2.0, dpi),
+                bottom: info_top + info_h - px(1.0, dpi),
             };
             if let Some(ref fm) = fmt_row_lbl {
                 surf.draw_text(
@@ -326,7 +408,13 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                 action: FlyoutAction::IgnoreWord(orig.clone()),
             });
             let hov = st.hover_idx == Some(ign_idx);
-            surf.fill_rounded_rect(ign_btn, px(6.0, dpi), if hov { BG_HOVER } else { BG_CHIP });
+            draw_outlined_surface(
+                &surf,
+                ign_btn,
+                px(6.0, dpi),
+                if hov { SURFACE_3 } else { SURFACE_2 },
+                Some(if hov { LINE_STRONG } else { LINE }),
+            );
             if let Some(ref fb) = fmt_btn {
                 surf.draw_text(
                     "Игнор",
@@ -342,7 +430,8 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                 (false, false) => "Встроенный словарь",
             };
             if let Some(ref fm) = fmt_muted {
-                surf.draw_text(
+                surf.draw_text_tabular(
+                    &st.d2d,
                     &format!("{spell_tag} · искл.: {}", st.config.ignored_words.len()),
                     fm,
                     D2D_RECT_F {
@@ -359,7 +448,7 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
         let div2 = info_top + info_h + px(6.0, dpi);
         paint_divider(&surf, pad_x, w, div2);
 
-        // 4 строки настроек в 1 клик (спокойный контраст + аккуратная точка активности)
+        // 4 строки настроек в 1 клик (спокойный контраст + семантическая точка активности)
         let mut y = div2 + px(8.0, dpi);
         let row_h = px(30.0, dpi);
         let rows = [
@@ -381,14 +470,15 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
 
         for (lbl, val, toggle_on, act) in rows {
             let row_rect = D2D_RECT_F {
-                left: pad_x - px(4.0, dpi),
+                left: pad_x - px(6.0, dpi),
                 top: y,
-                right: w as f32 - pad_x + px(4.0, dpi),
+                right: w as f32 - pad_x + px(6.0, dpi),
                 bottom: y + row_h,
             };
             let r_idx = st.zones.len();
             st.zones.push(HitZone { rect: row_rect, action: act });
-            if st.hover_idx == Some(r_idx) {
+            let row_hov = st.hover_idx == Some(r_idx);
+            if row_hov {
                 surf.fill_rounded_rect(row_rect, px(8.0, dpi), BG_HOVER);
             }
             if let Some(ref fl) = fmt_row_lbl {
@@ -401,26 +491,29 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                         right: pad_x + px(142.0, dpi),
                         bottom: y + row_h,
                     },
-                    TEXT_SECONDARY,
+                    if row_hov { TEXT_PRIMARY } else { TEXT_SECONDARY },
                 );
             }
             let val_col = match toggle_on {
                 Some(false) => TEXT_MUTED,
                 _ => TEXT_PRIMARY,
             };
-            if toggle_on == Some(true) {
-                surf.fill_ellipse(
-                    Vector2 {
-                        X: w as f32 - pad_x - px(32.0, dpi),
-                        Y: y + row_h * 0.5,
-                    },
-                    px(2.5, dpi),
-                    px(2.5, dpi),
-                    LIME,
-                );
-            }
             if let Some(ref fv) = fmt_row_val {
-                surf.draw_text(
+                if toggle_on == Some(true) {
+                    let (vw, _) = st.d2d.measure_text_tabular(val, fv);
+                    let dot_r = px(2.5, dpi);
+                    surf.fill_ellipse(
+                        Vector2 {
+                            X: w as f32 - pad_x - vw.ceil() - px(6.0, dpi) - dot_r,
+                            Y: y + row_h * 0.5,
+                        },
+                        dot_r,
+                        dot_r,
+                        SUCCESS,
+                    );
+                }
+                surf.draw_text_tabular(
+                    &st.d2d,
                     val,
                     fv,
                     D2D_RECT_F {
@@ -435,12 +528,12 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             y += row_h + px(2.0, dpi);
         }
 
-        // Нижняя 3-кнопочная строка действий (1-в-1 с Egoist Battery и Display)
+        // Нижняя 3-кнопочная строка действий (1-в-1 с Egoist Display и Egoist Battery)
         let btn_h = px(30.0, dpi);
-        let footer_div = h as f32 - pad_y - btn_h - px(7.0, dpi);
+        let footer_div = (h as f32 - pad_y - btn_h - px(7.0, dpi)).round();
         paint_divider(&surf, pad_x, w, footer_div);
 
-        let btn_top = footer_div + px(6.0, dpi);
+        let btn_top = footer_div + px(7.0, dpi);
         let inner_w = w as f32 - pad_x * 2.0;
         let btn_gap = px(6.0, dpi);
         let w_power = (inner_w - btn_gap * 2.0) * 0.34;
@@ -492,48 +585,38 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             let b_idx = st.zones.len();
             st.zones.push(HitZone { rect, action: act });
             let hovered = st.hover_idx == Some(b_idx);
-            let bg = if hovered {
-                BG_HOVER
+            if is_quit {
+                if hovered {
+                    surf.fill_rounded_rect(rect, px(8.0, dpi), RED_SOFT);
+                }
             } else if pill_active {
-                LIME_SOFT
-            } else {
-                rgba(0, 0, 0, 0.0)
-            };
-            if bg.a > 0.0 {
-                surf.fill_rounded_rect(rect, px(8.0, dpi), bg);
-            }
-            if pill_active {
-                surf.fill_ellipse(
-                    Vector2 {
-                        X: rect.left + px(11.0, dpi),
-                        Y: (rect.top + rect.bottom) * 0.5,
-                    },
-                    px(2.5, dpi),
-                    px(2.5, dpi),
-                    LIME,
-                );
-            }
-            let txt_col = if is_quit && hovered {
-                RED
-            } else if pill_active {
-                LIME
+                let fill = if hovered { SURFACE_3 } else { SURFACE_2 };
+                let border = if hovered { LINE_STRONG } else { LINE };
+                draw_outlined_surface(&surf, rect, px(8.0, dpi), fill, Some(border));
             } else if hovered {
+                surf.fill_rounded_rect(rect, px(8.0, dpi), BG_HOVER);
+            }
+
+            let txt_col = if is_quit {
+                if hovered { RED } else { TEXT_MUTED }
+            } else if pill_active || hovered {
                 TEXT_PRIMARY
             } else {
-                TEXT_SECONDARY
-            };
-            let txt_rect = if pill_active {
-                D2D_RECT_F {
-                    left: rect.left + px(8.0, dpi),
-                    top: rect.top,
-                    right: rect.right,
-                    bottom: rect.bottom,
-                }
-            } else {
-                rect
+                TEXT_MUTED
             };
             if let Some(ref fb) = fmt_btn {
-                surf.draw_text(label, fb, txt_rect, txt_col);
+                draw_centered_dot_label(
+                    &st.d2d,
+                    &surf,
+                    rect,
+                    DotLabel {
+                        text: label,
+                        fmt: fb,
+                        text_color: txt_col,
+                        dot_color: pill_active.then_some(SUCCESS),
+                    },
+                    dpi,
+                );
             }
         }
 

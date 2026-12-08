@@ -1,4 +1,4 @@
-//! Компактная минималистичная всплывающая подсказка в стиле Egoist Battery без лишних рамок и неона.
+//! Компактная тёмная всплывающая подсказка Egoist Switcher в стиле Egoist DS (Lagom).
 
 use crate::ui::d2d::{D2DContext, Surface, TextAlign, Weight};
 use crate::ui::theme::{BG_GLASS_TINT, BG_SURFACE, TEXT_MUTED, TEXT_PRIMARY};
@@ -10,18 +10,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use switcher_core::{clamp_popup_rect, format_replacements_ru, RectI, SizeI, SwitcherConfig};
 use switcher_win::HookStatus;
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, LoadCursorW,
-    RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CREATESTRUCTW, GWLP_USERDATA,
-    HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_NCCREATE,
-    WM_PAINT, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetClientRect, GetWindowLongPtrW,
+    GetWindowRect, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CREATESTRUCTW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 struct TooltipState {
@@ -88,11 +88,12 @@ impl TooltipWindow {
             st.config = config.clone();
             st.status = status.clone();
             st.dpi = dpi.max(96);
-            (px(268.0, st.dpi).round() as i32, px(58.0, st.dpi).round() as i32)
+            (px(284.0, st.dpi).round() as i32, px(60.0, st.dpi).round() as i32)
         };
-        let work = monitor_work_area(anchor);
-        let margin = (12 * dpi as i32) / 96;
-        let rect = clamp_popup_rect(anchor, SizeI { width: w_px, height: h_px }, work, margin);
+        let eff_anchor = lift_above_tray_overflow(anchor);
+        let work = monitor_work_area(eff_anchor);
+        let margin = (16 * dpi as i32) / 96;
+        let rect = clamp_popup_rect(eff_anchor, SizeI { width: w_px, height: h_px }, work, margin);
 
         unsafe {
             let _ = SetWindowPos(
@@ -127,10 +128,35 @@ fn px(v: f32, dpi: u32) -> f32 {
     v * (dpi as f32 / 96.0)
 }
 
+/// Если значок находится внутри окна скрытых значков Windows 11 (`Overflow`), поднимает верхнюю границу
+/// якоря до верхнего края этой панели, чтобы подсказка не накладывалась на рамку и верхний ряд иконок.
+fn lift_above_tray_overflow(anchor: RectI) -> RectI {
+    let Ok(ov) = (unsafe { FindWindowW(w!("TopLevelWindowForOverflowXamlIsland"), None) }) else {
+        return anchor;
+    };
+    if ov.0.is_null() || !unsafe { IsWindowVisible(ov) }.as_bool() {
+        return anchor;
+    }
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(ov, &mut r) }.is_err() {
+        return anchor;
+    }
+    let cx = anchor.left + (anchor.right - anchor.left) / 2;
+    let cy = anchor.top + (anchor.bottom - anchor.top) / 2;
+    if cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom {
+        RectI {
+            top: r.top.min(anchor.top),
+            ..anchor
+        }
+    } else {
+        anchor
+    }
+}
+
 fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-    let mut cr = windows::Win32::Foundation::RECT::default();
+    let mut cr = RECT::default();
     let _ = unsafe { GetClientRect(hwnd, &mut cr) };
     let w = (cr.right - cr.left).max(1);
     let h = (cr.bottom - cr.top).max(1);
@@ -144,7 +170,7 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
     if let Ok(surf) = surf_res {
         surf.begin(if st.acrylic { BG_GLASS_TINT } else { BG_SURFACE });
         let pad_x = px(14.0, dpi);
-        let pad_y = px(11.0, dpi);
+        let pad_y = px(12.0, dpi);
         let ui = st.d2d.ui_font();
         let fmt_name = st.d2d.text_format(ui, px(13.0, dpi), Weight::Medium, TextAlign::Left).ok();
         let fmt_val = st.d2d.text_format(ui, px(12.5, dpi), Weight::SemiBold, TextAlign::Right).ok();
@@ -165,7 +191,7 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
             !active,
         );
 
-        let right_w = px(78.0, dpi);
+        let right_w = px(82.0, dpi);
         if let Some(ref fnm) = fmt_name {
             surf.draw_text(
                 "Egoist Switcher",
@@ -204,7 +230,8 @@ fn paint_tooltip(hwnd: HWND, st: &TooltipState) {
                 st.config.auto_mode.label_ru(),
                 st.config.hotkey_mode.label_ru()
             );
-            surf.draw_text(
+            surf.draw_text_tabular(
+                &st.d2d,
                 &sub,
                 fs,
                 D2D_RECT_F {

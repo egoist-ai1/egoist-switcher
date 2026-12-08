@@ -2,14 +2,15 @@
 //! и обёртка `Shell_NotifyIconW` с `NIN_POPUPOPEN`.
 
 use crate::ui::d2d::{D2DContext, Surface};
-use crate::ui::theme::{rgb, rgba, taskbar_fg, taskbar_muted, LIME};
+use crate::ui::theme::{
+    rgba, taskbar_fg, taskbar_muted, BG_SURFACE, LINE_STRONG, TEXT_PRIMARY,
+};
 use switcher_core::RectI;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-    NOTIFYICON_VERSION_4,
+    Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
@@ -50,8 +51,8 @@ pub fn build_app_icon(d2d: &D2DContext) -> Option<HICON> {
         right: 60.0,
         bottom: 60.0,
     };
-    surf.fill_rounded_rect(outer, 16.0, rgb(17, 19, 24));
-    surf.stroke_rounded_rect(outer, 16.0, rgba(184, 255, 44, 0.45), 2.5);
+    surf.fill_rounded_rect(outer, 16.0, BG_SURFACE);
+    surf.stroke_rounded_rect(outer, 16.0, LINE_STRONG, 2.0);
     surf.draw_switch_icon(
         D2D_RECT_F {
             left: 16.0,
@@ -59,7 +60,7 @@ pub fn build_app_icon(d2d: &D2DContext) -> Option<HICON> {
             right: 48.0,
             bottom: 48.0,
         },
-        LIME,
+        TEXT_PRIMARY,
         3.2,
         false,
     );
@@ -91,12 +92,13 @@ impl TrayController {
             return;
         }
         let new_icon = build_tray_icon(d2d, active, light_taskbar);
+        // Без NIF_TIP: при NOTIFYICON_VERSION_4 с пустым szTip Windows 11 в окне скрытых значков (Overflow)
+        // рисует пустой квадрат системного тултипа поверх нашего кастомного TooltipWindow (NIN_POPUPOPEN).
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
             uID: TRAY_UID,
             uFlags: NIF_MESSAGE
-                | NIF_TIP
                 | if new_icon.is_some() {
                     NIF_ICON
                 } else {
